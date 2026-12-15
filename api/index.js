@@ -1,4 +1,7 @@
-// Vercel serverless function: serves the Skynet API.
+// Vercel serverless function: serves the whole Skynet API from one handler.
+// Vercel (non-Next.js) does not route a bracketed catch-all like api/[...path].js
+// to nested paths, so vercel.json rewrites every /api/* request here and passes
+// the original path in the __path query parameter.
 // - /api/auth/*  -> account signup/login/logout (auth-store)
 // - everything else under /api/* -> the market-data worker (bootstrap/quotes/history)
 // The static UI is served from public/ by Vercel's CDN, not here.
@@ -34,8 +37,14 @@ function sendJson(res, status, data, cookie) {
 }
 
 export default async function handler(req, res) {
-  const url = req.url || '/';
-  const pathname = url.split('?')[0];
+  const incoming = new URL(req.url || '/', 'http://localhost');
+  // When routed via the /api/(.*) rewrite, the real API path is in __path.
+  const routed = incoming.searchParams.get('__path');
+  const pathname = routed ? '/api' + routed : incoming.pathname;
+  // Rebuild the query string without our internal routing marker.
+  const query = new URLSearchParams(incoming.search);
+  query.delete('__path');
+  const search = query.toString();
   const cookies = parseCookies(req.headers.cookie);
 
   if (pathname.startsWith('/api/auth/')) {
@@ -70,7 +79,8 @@ export default async function handler(req, res) {
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(key, value);
   const proto = req.headers['x-forwarded-proto'] || 'https';
-  const request = new Request(proto + '://' + (req.headers.host || 'localhost') + url, {method:req.method, headers});
+  const workerUrl = proto + '://' + (req.headers.host || 'localhost') + pathname + (search ? '?' + search : '');
+  const request = new Request(workerUrl, {method:req.method, headers});
   const response = await worker.fetch(request, env);
   res.statusCode = response.status;
   response.headers.forEach((value, key) => res.setHeader(key, value));
