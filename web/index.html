@@ -26,7 +26,7 @@
     <section class="panel chart-panel" aria-labelledby="selected-symbol">
       <div class="chart-title"><div id="chart-icon"></div><div><h2 id="selected-symbol">BTC/USD</h2><p id="selected-name">Bitcoin · Crypto</p></div><button class="icon-btn" id="star-symbol" aria-label="Add to favourites" aria-pressed="false" title="Add to favourites">☆</button></div>
       <div class="chart-price"><strong id="selected-price">—</strong><span id="selected-change"></span></div>
-      <div class="chart-tools"><div class="intervals" aria-label="Candle interval"><button data-interval="5" aria-pressed="false">5m</button><button data-interval="15" class="active" aria-pressed="true">15m</button><button data-interval="60" aria-pressed="false">1H</button><button data-interval="240" aria-pressed="false">4H</button><button data-interval="1440" aria-pressed="false">1D</button></div><button id="chart-type" class="icon-btn" aria-label="Switch to line chart" title="Switch to line chart" aria-pressed="false">⌁</button><a id="external-chart" target="_blank" rel="noopener noreferrer">TradingView</a></div>
+      <div class="chart-tools"><div class="intervals" aria-label="Candle interval"><button data-interval="5" aria-pressed="false">5m</button><button data-interval="15" class="active" aria-pressed="true">15m</button><button data-interval="60" aria-pressed="false">1H</button><button data-interval="240" aria-pressed="false">4H</button><button data-interval="1440" aria-pressed="false">1D</button></div><button id="chart-type" class="icon-btn" aria-label="Switch to line chart" title="Switch to line chart" aria-pressed="false">⌁</button></div>
       <div class="chart-surface"><canvas id="chart" role="img" aria-label="Price history for the selected market"></canvas><div id="chart-empty" class="chart-empty">Loading chart…</div><div id="chart-tip" class="chart-tip" hidden></div></div>
       <div class="chart-foot"><span id="chart-source"></span><span id="chart-time"></span></div>
     </section>
@@ -44,6 +44,7 @@
         <div class="sizes" aria-label="Order sizes"><button type="button" data-amount="250">$250</button><button type="button" data-amount="1000">$1,000</button><button type="button" data-amount="5000">$5,000</button><button type="button" data-amount="max">Max</button></div>
         <dl class="estimates"><div><dt>Reference price</dt><dd id="order-price">—</dd></div><div><dt>Estimated quantity</dt><dd id="order-qty">—</dd></div><div><dt id="order-available-label">Available cash</dt><dd id="order-cash">—</dd></div></dl>
         <button class="trade-btn" id="trade-button" type="submit" disabled>Place buy order</button>
+        <p class="order-reason" id="order-reason" role="status"></p>
         <p class="message" id="order-message" role="status">Orders fill at live market prices.</p>
       </form>
     </section>
@@ -56,7 +57,7 @@
   </section>
   <section class="panel portfolio" id="portfolio" aria-labelledby="portfolio-title">
     <div class="panel-head"><h2 id="portfolio-title">Portfolio</h2><span class="small-label" id="portfolio-mode">Market data</span></div>
-    <div class="balances"><div><span>Portfolio value</span><strong id="equity">—</strong></div><div><span>Cash</span><strong id="cash">—</strong></div><div><span>Total P&amp;L</span><strong id="pnl">—</strong></div></div>
+    <div class="balances balances-4"><div><span>Portfolio value</span><strong id="equity">—</strong></div><div><span>Invested</span><strong id="invested">—</strong></div><div><span>Cash</span><strong id="cash">—</strong></div><div><span>Total P&amp;L</span><strong id="pnl">—</strong></div></div>
     <div class="portfolio-tabs" aria-label="Portfolio views"><button class="active" data-portfolio="positions" aria-pressed="true">Positions <span id="position-count">0</span></button><button data-portfolio="history" aria-pressed="false">Trade history</button></div>
     <div id="portfolio-detail"></div>
   </section>

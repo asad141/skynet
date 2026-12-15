@@ -183,9 +183,6 @@ function renderMarket() {
   $('selected-name').textContent = item.name + ' · ' + item.category;
   const market = $('order-market');
   market.innerHTML = badge(item) + '<span>' + item.symbol + '</span><small>' + (mode === 'live' && sampleOnly(item) ? 'Sample only' : item.category) + '</small>';
-  const tv = $('external-chart');
-  tv.href = 'https://www.tradingview.com/chart/?symbol=' + encodeURIComponent(item.tv);
-  tv.setAttribute('aria-label','Open ' + item.symbol + ' chart on TradingView');
   const star = $('star-symbol');
   const marked = starred.has(item.id);
   star.textContent = marked ? '★' : '☆';
@@ -223,8 +220,27 @@ function renderOrder() {
   $('order-cash').textContent = side === 'buy' ? dollars(spendable) : qty.format(units) + ' ' + item.id;
   $('trade-button').textContent = conditional ? 'Place ' + orderType + ' ' + side : 'Place ' + side + ' order';
   const priced = conditional ? basis > 0 && (mode === 'sample' || !sampleOnly(item)) : canFill(value);
-  $('trade-button').disabled = submitting || !priced || !Number.isSafeInteger(amount) ||
-    (side === 'buy' ? amount < 1 || amount > spendable : units <= 0 || (useMax ? Math.round(units * basis * 100) < 1 : amount < 1 || quantity > units + 1e-10));
+  const amountNum = Number($('amount').value);
+  let reason = '';
+  if (conditional && !(basis > 0)) {
+    reason = 'Enter a ' + (orderType === 'limit' ? 'limit' : 'stop') + ' price above zero.';
+  } else if (!priced) {
+    reason = mode === 'live' && sampleOnly(item)
+      ? item.symbol + ' is not available to trade right now.'
+      : 'Waiting for a live price for ' + item.symbol + '…';
+  } else if (side === 'buy') {
+    if (!Number.isFinite(amountNum) || amount < 1) reason = 'Enter an amount of at least $0.01.';
+    else if (!Number.isSafeInteger(amount)) reason = 'Enter a smaller amount.';
+    else if (amount > spendable) reason = 'Amount is more than your available cash (' + dollars(spendable) + ').';
+  } else {
+    if (units <= 0) reason = 'You have no ' + item.symbol + ' position to sell.';
+    else if (useMax) { if (Math.round(units * basis * 100) < 1) reason = 'Your position value is below $0.01.'; }
+    else if (!Number.isFinite(amountNum) || amount < 1) reason = 'Enter an amount of at least $0.01.';
+    else if (!Number.isSafeInteger(amount)) reason = 'Enter a smaller amount.';
+    else if (quantity > units + 1e-10) reason = 'Amount is more than your position (' + qty.format(units) + ' ' + item.id + ').';
+  }
+  $('trade-button').disabled = submitting || Boolean(reason);
+  $('order-reason').textContent = submitting ? '' : reason;
   $('amount-label').textContent = side === 'buy' ? 'Amount to buy' : 'Estimated value to sell';
 }
 
@@ -236,7 +252,9 @@ function renderPortfolio() {
   });
   const valued = rows.every(row => row.value);
   const equity = valued ? account.cash + rows.reduce((sum,row) => sum + Math.round(row.position.units * row.value.price * 100), 0) : null;
+  const invested = rows.reduce((sum,row) => sum + row.position.cost, 0);
   $('equity').textContent = equity == null ? '—' : dollars(equity);
+  $('invested').textContent = dollars(invested);
   $('cash').textContent = dollars(account.cash);
   const pnl = $('pnl');
   const difference = equity == null ? null : equity - startingCash - account.netFunding;
@@ -259,12 +277,15 @@ function renderPortfolio() {
         '</td><td class="' + tone(profit) + '">' + (profit == null ? '—' : dollars(profit)) + '</td></tr>';
     }).join('')) : '<p class="empty-table">Your open positions will appear here after your first trade.</p>';
   } else {
-    target.innerHTML = account.trades.length ? table(['Instrument','Side','Quantity','Fill price','Value','Time (UTC)'],account.trades.map(trade => {
+    target.innerHTML = account.trades.length ? table(['Instrument','Side','Quantity','Fill price','Value','Realized P&L','Time (UTC)'],account.trades.map(trade => {
       const item = instruments.find(entry => entry.id === trade.id);
-      return '<tr><td>' + item.symbol + '</td><td class="' + (trade.side === 'buy' ? 'up' : 'down') + '">' + trade.side.toUpperCase() +
+      const realized = trade.side === 'sell' && trade.realized != null ? trade.realized : null;
+      const realizedCell = realized == null ? '—' : (realized > 0 ? '+' : '') + dollars(realized);
+      const closedTag = trade.closed ? ' <span class="pos-closed">Closed</span>' : '';
+      return '<tr><td>' + item.symbol + '</td><td class="' + (trade.side === 'buy' ? 'up' : 'down') + '">' + trade.side.toUpperCase() + closedTag +
         '</td><td>' + qty.format(trade.units) + '</td><td>' + numberPrice(item,trade.price) + '</td><td>' + dollars(trade.value) +
-        '</td><td>' + dateLabel.format(trade.time) + ' ' + utc.format(trade.time) + '</td></tr>';
-    }).join('')) : '<p class="empty-table">Completed trades will appear here.</p>';
+        '</td><td class="' + tone(realized) + '">' + realizedCell + '</td><td>' + dateLabel.format(trade.time) + ' ' + utc.format(trade.time) + '</td></tr>';
+    }).join('')) : '<p class="empty-table">Completed trades and closed positions will appear here.</p>';
   }
 }
 
@@ -362,6 +383,7 @@ async function updateQuotes() {
   if (mode === 'live') {
     renderMarket();
     renderPrices();
+    drawChart();
     await checkOrders();
   }
 }
@@ -427,9 +449,24 @@ async function loadChart({refresh=false}={}) {
   drawChart();
 }
 
+// Keep the forming (last) candle's close in step with the live quote so the
+// chart's last-price line and the big header price always show the same number.
+function syncLiveClose() {
+  if (mode !== 'live' || !chartData.length) return;
+  const item = selected();
+  const value = quote(item);
+  if (!value || !canFill(value)) return;
+  const bar = chartData[chartData.length - 1];
+  if (!Array.isArray(bar) || bar.length < 5) return;
+  bar[4] = value.price;
+  bar[2] = Math.max(bar[2], value.price);
+  bar[3] = Math.min(bar[3], value.price);
+}
+
 function drawChart() {
   const item = selected();
   if (!item) return;
+  syncLiveClose();
   const canvas = $('chart');
   const surface = canvas.getBoundingClientRect();
   if (surface.width < 10 || surface.height < 10) return;
@@ -450,8 +487,8 @@ function drawChart() {
   wait.hidden = bars.length > 1;
   if (!wait.hidden) wait.textContent = chartWaiting ? 'Loading chart…' : chartError ||
     (item.pair || chartProvider ? 'No price history available.' : !sampleOnly(item)
-      ? 'Collecting reference prices. Use TradingView for historical charts.'
-      : 'Switch to Sample data to view this instrument.');
+      ? 'Collecting live reference prices for this market…'
+      : 'Price history is unavailable for this instrument.');
   $('chart-source').textContent = mode === 'sample' ? 'Illustrative candles' :
     chartProvider ? chartProvider + ' · ' + intervalLabel(interval) + ' candles' :
     item.pair ? 'Kraken chart' : !sampleOnly(item) ? (quote(item)?.source || 'Market feed') + ' · Session prices' : 'Sample market';
@@ -915,7 +952,7 @@ async function start() {
     renderPrices();
     loadChart();
     if (mode === 'live') await updateQuotes();
-    setInterval(() => {if (!document.hidden && mode === 'live') updateQuotes();},15000);
+    setInterval(() => {if (!document.hidden && mode === 'live') updateQuotes();},5000);
     setInterval(() => {
       if (document.hidden || mode !== 'sample') return;
       renderPrices();

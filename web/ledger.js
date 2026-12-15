@@ -52,17 +52,21 @@ function fillOrder(account,order,price,time) {
   const isBuy = order.side === 'buy';
   const units = isBuy ? order.budget / 100 / price : order.units;
   const amount = isBuy ? order.budget : Math.round(units * price * 100);
+  let realized = null;
+  let closed = false;
   if (isBuy) {
     account.cash -= amount;
     account.positions[order.id] = {units:current.units + units,cost:current.cost + amount};
   } else {
+    const soldCost = current.units > 0 ? Math.round(current.cost * units / current.units) : 0;
     const remaining = current.units - units;
-    if (remaining <= epsilon) delete account.positions[order.id];
-    else account.positions[order.id] = {units:remaining,cost:Math.round(current.cost * remaining / current.units)};
+    if (remaining <= epsilon) { delete account.positions[order.id]; closed = true; }
+    else account.positions[order.id] = {units:remaining,cost:current.cost - soldCost};
     account.cash += amount;
+    realized = amount - soldCost;
   }
   Object.assign(order,{status:'Filled',fillPrice:price,fillTime:time,units,amount});
-  account.trades.unshift({id:order.id,reference:order.reference,side:order.side,units,price,value:amount,time});
+  account.trades.unshift({id:order.id,reference:order.reference,side:order.side,units,price,value:amount,time,realized,closed});
   account.trades = account.trades.slice(0,300);
 }
 
