@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Skynet</title><link rel="stylesheet" href="/styles.css"><script type="module" src="/app.js"></script></head>
+<body>
+<header class="bar"><div class="bar-inner">
+  <a class="brand" href="/" aria-label="Skynet"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Skynet</span></a>
+  <nav aria-label="Main navigation"><button class="nav active" data-nav="markets">Markets</button><button class="nav" data-nav="orders">Orders</button><button class="nav" data-nav="portfolio">Portfolio</button><button class="nav" data-nav="funds">Funds</button></nav>
+  <div class="account"><span class="practice">Paper trading</span><span id="avatar" class="avatar" aria-hidden="true" hidden>S</span><span id="account-name"></span><button type="button" id="auth-login" class="account-auth login" hidden>Log in</button><button type="button" id="auth-signup" class="account-auth signup" hidden>Sign up</button><button type="button" id="account-signout" class="account-link" hidden>Sign out</button></div>
+</div></header>
+<main id="markets" class="layout">
+  <div class="intro"><div><h1>Trading terminal</h1><p><span id="instrument-count"></span> markets across crypto, FX, and commodities.</p></div><div class="feed-control"><span id="feed-state" class="status" data-tone="wait">Connecting to markets</span></div></div>
+  <section class="account-overview" aria-label="Account">
+    <div class="account-summary"><span class="account-kicker">Account value</span><div class="account-value"><strong id="hero-equity">$100,000.00</strong><span id="hero-pnl" class="metric-tag">$0.00 P&amp;L</span></div></div>
+    <div class="account-stat"><span>Available cash</span><strong id="hero-cash">$100,000.00</strong></div>
+    <div class="account-stat"><span>Committed to orders</span><strong id="hero-reserved">$0.00</strong></div>
+    <div class="account-actions"><button type="button" data-fund="withdrawal" class="secondary-btn">Withdraw</button><button type="button" data-fund="deposit" class="primary-btn">Deposit</button></div>
+  </section>
+  <section aria-label="Market overview" class="market-strip" id="market-strip"></section>
+  <div class="terminal">
+    <section class="panel watch">
+      <div class="panel-head"><h2>Watchlist</h2><button class="icon-btn" id="only-starred" aria-label="Show favourites only" aria-pressed="false" title="Show favourites">☆</button></div>
+      <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search markets" aria-label="Search markets" autocomplete="off"></label>
+      <div class="filters" aria-label="Asset class"><button class="active" data-category="All" aria-pressed="true">All</button><button data-category="Crypto" aria-pressed="false">Crypto</button><button data-category="FX" aria-pressed="false">FX</button><button data-category="Commodities" aria-pressed="false">Commodities</button></div>
+      <div class="watch-label"><span>Instrument</span><span>Price</span></div><div id="watch-rows"></div>
+    </section>
+    <section class="panel chart-panel" aria-labelledby="selected-symbol">
+      <div class="chart-title"><div id="chart-icon"></div><div><h2 id="selected-symbol">BTC/USD</h2><p id="selected-name">Bitcoin · Crypto</p></div><button class="icon-btn" id="star-symbol" aria-label="Add to favourites" aria-pressed="false" title="Add to favourites">☆</button></div>
+      <div class="chart-price"><strong id="selected-price">—</strong><span id="selected-change"></span></div>
+      <div class="chart-tools"><div class="intervals" aria-label="Candle interval"><button data-interval="5" aria-pressed="false">5m</button><button data-interval="15" class="active" aria-pressed="true">15m</button><button data-interval="60" aria-pressed="false">1H</button><button data-interval="240" aria-pressed="false">4H</button><button data-interval="1440" aria-pressed="false">1D</button></div><button id="chart-type" class="icon-btn" aria-label="Switch to line chart" title="Switch to line chart" aria-pressed="false">⌁</button><a id="external-chart" target="_blank" rel="noopener noreferrer">TradingView</a></div>
+      <div class="chart-surface"><canvas id="chart" role="img" aria-label="Price history for the selected market"></canvas><div id="chart-empty" class="chart-empty">Loading chart…</div><div id="chart-tip" class="chart-tip" hidden></div></div>
+      <div class="chart-foot"><span id="chart-source"></span><span id="chart-time"></span></div>
+    </section>
+    <section class="panel order">
+      <div class="panel-head"><h2>Order ticket</h2><span class="small-label">New order</span></div>
+      <div id="order-market" class="order-market"></div>
+      <div class="side-switch" aria-label="Order side"><button class="active" data-side="buy" aria-pressed="true">Buy</button><button data-side="sell" aria-pressed="false">Sell</button></div>
+      <form id="trade-form">
+        <div class="order-type" aria-label="Order type"><button type="button" data-order-type="market" class="active" aria-pressed="true">Market</button><button type="button" data-order-type="limit" aria-pressed="false">Limit</button><button type="button" data-order-type="stop" aria-pressed="false">Stop</button></div>
+        <div id="conditional-fields" class="conditional-fields" hidden>
+          <label for="trigger" id="trigger-label">Trigger price</label><div class="amount"><input id="trigger" inputmode="decimal" type="number" min="0.00000001" step="any" placeholder="Enter price"><span>USD</span></div>
+          <label for="time-in-force">Time in force</label><select id="time-in-force"><option value="gtc">Good till cancelled</option><option value="day">End of day (UTC)</option></select>
+        </div>
+        <label for="amount" id="amount-label">Amount</label><div class="amount"><span>$</span><input id="amount" name="amount" inputmode="decimal" type="number" min="0.01" step="0.01" value="1000" required><span>USD</span></div>
+        <div class="sizes" aria-label="Order sizes"><button type="button" data-amount="250">$250</button><button type="button" data-amount="1000">$1,000</button><button type="button" data-amount="5000">$5,000</button><button type="button" data-amount="max">Max</button></div>
+        <dl class="estimates"><div><dt>Reference price</dt><dd id="order-price">—</dd></div><div><dt>Estimated quantity</dt><dd id="order-qty">—</dd></div><div><dt id="order-available-label">Available cash</dt><dd id="order-cash">—</dd></div></dl>
+        <button class="trade-btn" id="trade-button" type="submit" disabled>Place buy order</button>
+        <p class="message" id="order-message" role="status">Orders fill at live market prices.</p>
+      </form>
+    </section>
+  </div>
+  <section class="panel portfolio" id="orders" aria-labelledby="orders-title">
+    <div class="panel-head"><h2 id="orders-title">Orders</h2><span class="small-label" id="order-mode">Market data</span></div>
+    <div class="portfolio-tabs" aria-label="Order views"><button class="active" data-orders="open" aria-pressed="true">Open <span id="open-count">0</span></button><button data-orders="all" aria-pressed="false">Order history</button></div>
+    <div id="orders-detail"></div>
+    <p class="panel-note">Conditional orders are checked while this terminal is open.</p>
+  </section>
+  <section class="panel portfolio" id="portfolio" aria-labelledby="portfolio-title">
+    <div class="panel-head"><h2 id="portfolio-title">Portfolio</h2><span class="small-label" id="portfolio-mode">Market data</span></div>
+    <div class="balances"><div><span>Portfolio value</span><strong id="equity">—</strong></div><div><span>Cash</span><strong id="cash">—</strong></div><div><span>Total P&amp;L</span><strong id="pnl">—</strong></div></div>
+    <div class="portfolio-tabs" aria-label="Portfolio views"><button class="active" data-portfolio="positions" aria-pressed="true">Positions <span id="position-count">0</span></button><button data-portfolio="history" aria-pressed="false">Trade history</button></div>
+    <div id="portfolio-detail"></div>
+  </section>
+  <section class="panel portfolio" id="funds" aria-labelledby="funds-title">
+    <div class="panel-head"><h2 id="funds-title">Funding activity</h2><span class="small-label" id="funding-mode">Market data</span></div>
+    <div class="balances"><div><span>Available to withdraw</span><strong id="funds-available">—</strong></div><div><span>Deposits</span><strong id="funds-in">—</strong></div><div><span>Withdrawals</span><strong id="funds-out">—</strong></div></div>
+    <div class="funding-toolbar"><button type="button" data-fund="deposit" class="primary-btn">Deposit funds</button><button type="button" data-fund="withdrawal" class="secondary-btn">Withdraw funds</button></div>
+    <div id="funds-detail"></div>
+  </section>
+  <footer><span>Skynet</span><span>Paper trading</span></footer>
+</main>
+<dialog id="funding-dialog" aria-labelledby="funding-title">
+  <div class="dialog-head"><div><span class="practice">Funding</span><h2 id="funding-title">Deposit funds</h2></div><button class="icon-btn" id="fund-close" type="button" aria-label="Close funding panel">×</button></div>
+  <p id="funding-intro"></p>
+  <form id="funding-form">
+    <label for="funding-method">Funding method</label><select id="funding-method"></select>
+    <label for="funding-amount">Amount</label><div class="amount"><span>$</span><input id="funding-amount" type="number" min="1" max="1000000" step=".01" inputmode="decimal" placeholder="0.00" required><span>USD</span></div>
+    <div class="sizes"><button type="button" data-fund-size="1000">$1,000</button><button type="button" data-fund-size="5000">$5,000</button><button type="button" data-fund-size="10000">$10,000</button><button type="button" data-fund-size="max">Max</button></div>
+    <p class="funding-balance" id="funding-balance"></p>
+    <button type="submit" class="trade-btn" id="fund-submit">Continue</button>
+    <p id="fund-feedback" class="message" role="status"></p>
+    <button type="button" id="fund-back" class="secondary-btn" hidden>Edit amount</button>
+  </form>
+</dialog>
+<dialog id="auth-dialog" aria-labelledby="auth-title">
+  <div class="dialog-head"><div><span class="practice">Account</span><h2 id="auth-title">Log in</h2></div><button class="icon-btn" id="auth-close" type="button" aria-label="Close">×</button></div>
+  <p id="auth-intro"></p>
+  <form id="auth-form">
+    <div class="auth-field" data-field="email"><label for="auth-email">Email</label><div class="amount"><input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com"></div></div>
+    <div class="auth-field" data-field="password"><label for="auth-password" id="auth-password-label">Password</label><div class="amount"><input id="auth-password" type="password" autocomplete="current-password" placeholder="At least 6 characters"><button type="button" class="reveal" data-reveal="auth-password" aria-label="Show password">Show</button></div></div>
+    <div class="auth-field" data-field="confirm"><label for="auth-confirm">Confirm password</label><div class="amount"><input id="auth-confirm" type="password" autocomplete="new-password" placeholder="Re-enter password"><button type="button" class="reveal" data-reveal="auth-confirm" aria-label="Show password">Show</button></div></div>
+    <button type="submit" class="trade-btn" id="auth-submit">Log in</button>
+    <p id="auth-feedback" class="message" role="status"></p>
+    <div class="auth-links">
+      <span id="auth-switch-wrap"><span id="auth-switch-text"></span> <button type="button" id="auth-switch" class="linklike"></button></span>
+    </div>
+  </form>
+</dialog>
+</body></html>
