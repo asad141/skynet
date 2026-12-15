@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="skynet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9a7cff"/>
+      <stop offset="1" stop-color="#7d5cf0"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#skynet)"/>
+  <g fill="#160f30" transform="translate(1 2) skewX(-18)">
+    <rect x="20" y="21" width="27" height="5.4" rx="2.7"/>
+    <rect x="20" y="30.5" width="19" height="5.4" rx="2.7"/>
+    <rect x="20" y="40" width="10" height="5.4" rx="2.7"/>
+  </g>
+</svg>

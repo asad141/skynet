@@ -4,9 +4,14 @@
 // This is a local convenience, not a hardened auth service.
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {randomBytes, scryptSync, timingSafeEqual} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
 
-const dir = new URL('../.data/', import.meta.url);
-const file = new URL('users.json', dir);
+// Locally we persist to .data/; on a serverless host (Vercel) only /tmp is writable,
+// and it is ephemeral — accounts there may reset on cold starts. Wire a real
+// database (e.g. Vercel KV/Postgres) for durable accounts in production.
+const dir = process.env.VERCEL ? '/tmp/skynet-data' : fileURLToPath(new URL('../.data', import.meta.url));
+const file = join(dir, 'users.json');
 function load() {
   try { return JSON.parse(readFileSync(file, 'utf8')); }
   catch { return {}; }
