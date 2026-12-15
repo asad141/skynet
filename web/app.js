@@ -226,10 +226,6 @@ function renderOrder() {
   $('trade-button').disabled = submitting || !priced || !Number.isSafeInteger(amount) ||
     (side === 'buy' ? amount < 1 || amount > spendable : units <= 0 || (useMax ? Math.round(units * basis * 100) < 1 : amount < 1 || quantity > units + 1e-10));
   $('amount-label').textContent = side === 'buy' ? 'Amount to buy' : 'Estimated value to sell';
-  if (!authed) {
-    $('trade-button').textContent = 'Log in to trade';
-    $('trade-button').disabled = false;
-  }
 }
 
 function renderPortfolio() {
@@ -572,7 +568,6 @@ function chooseMarket(id) {
 async function placeTrade(event) {
   event.preventDefault();
   if (submitting) return;
-  if (!authed) { openAuth('login'); return; }
   if (!$('trade-form').reportValidity()) return;
   const item = selected();
   if (mode === 'live' && sampleOnly(item)) return;
@@ -607,7 +602,6 @@ function fundMessage(text,tone='') {
 }
 
 function openFunding(direction) {
-  if (!authed) { openAuth('login'); return; }
   if (fundingSubmitting || !$('funding-dialog').showModal) return;
   fundingDirection = direction;
   const deposit = direction === 'deposit';
@@ -675,25 +669,24 @@ async function submitFunding(event) {
 function applyAuthUi(name) {
   const nameEl = $('account-name');
   const avatar = $('avatar');
-  if (authed) {
-    nameEl.textContent = name || 'Account';
-    avatar.hidden = false;
-    avatar.textContent = (name?.[0] || 'S').toUpperCase();
-    $('account-signout').hidden = false;
-    $('auth-login').hidden = true;
-    $('auth-signup').hidden = true;
-  } else {
-    nameEl.textContent = '';
-    avatar.hidden = true;
-    $('account-signout').hidden = true;
-    $('auth-login').hidden = false;
-    $('auth-signup').hidden = false;
-  }
+  nameEl.textContent = name || 'Account';
+  avatar.hidden = false;
+  avatar.textContent = (name?.[0] || 'S').toUpperCase();
+  $('account-signout').hidden = false;
+}
+
+function showGate() {
+  document.body.classList.add('gated');
+  openAuth('login');
+}
+
+function hideGate() {
+  document.body.classList.remove('gated');
 }
 
 const AUTH_VIEWS = {
-  login:  {title:'Log in', intro:'Log in to place trades and keep your portfolio.', submit:'Log in', fields:['email','password']},
-  signup: {title:'Create account', intro:'Sign up with your email to start trading.', submit:'Create account', fields:['email','password','confirm']},
+  login:  {title:'Welcome back', intro:'Log in to open your Skynet trading terminal.', submit:'Log in', fields:['email','password']},
+  signup: {title:'Create your account', intro:'Sign up with your email to start trading on Skynet.', submit:'Create account', fields:['email','password','confirm']},
 };
 const AUTH_FIELDS = ['email','password','confirm'];
 
@@ -737,7 +730,6 @@ function openAuth(choice) {
   authView = AUTH_VIEWS[choice] ? choice : 'login';
   for (const field of AUTH_FIELDS) $('auth-' + field).value = '';
   renderAuth();
-  if ($('auth-dialog').showModal) $('auth-dialog').showModal();
   focusAuth();
 }
 
@@ -849,9 +841,6 @@ function wire() {
       else $(button.dataset.nav).scrollIntoView({behavior:'smooth'});
     }
   });
-  $('auth-login').addEventListener('click',() => openAuth('login'));
-  $('auth-signup').addEventListener('click',() => openAuth('signup'));
-  $('auth-close').addEventListener('click',() => $('auth-dialog').close());
   $('auth-switch').addEventListener('click',() => toView(authView === 'login' ? 'signup' : 'login'));
   all('.reveal').forEach(button => button.addEventListener('click',() => toggleReveal(button)));
   $('auth-form').addEventListener('submit',submitAuth);
@@ -909,14 +898,19 @@ async function start() {
     signoutUrl = bootstrap.signOut || null;
     instruments = bootstrap.instruments;
     customHistoryEnabled = bootstrap.customHistory;
-    $('instrument-count').textContent = String(instruments.length);
     mode = bootstrap.defaultMode ?? 'live';
+    wire();
+    ready = true;
+    if (!authed) {
+      showGate();
+      return;
+    }
+    hideGate();
+    $('instrument-count').textContent = String(instruments.length);
     applyAuthUi(bootstrap.name);
     const starsKey = scope ? 'skynet-paper.v1.' + scope + '.stars' : 'skynet-paper.v1.guest.stars';
     starred = new Set(getStorage(starsKey,['BTC','EUR','XAU']));
-    account = authed ? getStorage(accountKey(),freshAccount()) : freshAccount();
-    wire();
-    ready = true;
+    account = getStorage(accountKey(),freshAccount());
     renderMarket();
     renderPrices();
     loadChart();
@@ -930,9 +924,8 @@ async function start() {
     },5000);
     setInterval(() => {if (!document.hidden && mode === 'live' && (selected().pair || customHistoryEnabled)) loadChart({refresh:true});},60000);
   } catch (error) {
-    $('feed-state').textContent = 'Unable to load';
-    $('chart-empty').textContent = error.message;
-    if (!authed) { $('auth-login').hidden = false; $('auth-signup').hidden = false; }
+    showGate();
+    authError(error.message || 'Unable to load. Please try again.');
   }
 }
 start();
