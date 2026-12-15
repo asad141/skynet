@@ -276,12 +276,15 @@ function renderPortfolio() {
   $('portfolio-mode').textContent = mode === 'sample' ? 'Sample data' : 'Market data';
   const target = $('portfolio-detail');
   if (portfolioView === 'positions') {
-    target.innerHTML = rows.length ? table(['Instrument','Quantity','Avg. entry','Market value','Open P&L'],rows.map(({item,position,value}) => {
+    target.innerHTML = rows.length ? table(['Instrument','Quantity','Avg. entry','Market value','Open P&L',''],rows.map(({item,position,value}) => {
       const marketValue = value ? Math.round(position.units * value.price * 100) : null;
       const profit = marketValue == null ? null : marketValue - position.cost;
+      const close = canFill(value)
+        ? '<button type="button" class="table-action close-position" data-close="' + item.id + '" aria-label="Close ' + item.symbol + ' position">Close</button>'
+        : '<span class="status-text">No quote</span>';
       return '<tr><td>' + item.symbol + '</td><td>' + qty.format(position.units) + '</td><td>' +
         numberPrice(item,position.cost / 100 / position.units) + '</td><td>' + (marketValue == null ? '—' : dollars(marketValue)) +
-        '</td><td class="' + tone(profit) + '">' + (profit == null ? '—' : dollars(profit)) + '</td></tr>';
+        '</td><td class="' + tone(profit) + '">' + (profit == null ? '—' : dollars(profit)) + '</td><td>' + close + '</td></tr>';
     }).join('')) : '<p class="empty-table">Your open positions will appear here after your first trade.</p>';
   } else {
     target.innerHTML = account.trades.length ? table(['Instrument','Side','Quantity','Fill price','Value','Realized P&L','Time (UTC)'],account.trades.map(trade => {
@@ -713,6 +716,27 @@ async function placeTrade(event) {
   }
 }
 
+// Exit an entire open position at market in one click, so it leaves open
+// positions and moves to trade history (fully closed, no dust left behind).
+async function closePosition(id) {
+  if (submitting) return;
+  const item = instruments.find(entry => entry.id === id);
+  if (!item || availableUnits(account,id) <= 0) return;
+  submitting = true;
+  try {
+    if (mode === 'live') await updateQuotes();
+    const fill = quote(item);
+    if (!canFill(fill)) throw new Error('A live price is needed to close ' + item.symbol + '.');
+    const order = await changeAccount(current => placeOrder(current,{id,side:'sell',type:'market',max:true,amount:0,trigger:0,tif:'gtc'},fill));
+    message('Closed your ' + item.symbol + ' position · ' + dollars(order.amount) + ' returned to cash','up');
+  } catch (error) {
+    message(error.message,'down');
+  } finally {
+    submitting = false;
+    renderPrices();
+  }
+}
+
 function fundMessage(text,tone='') {
   const feedback = $('fund-feedback');
   feedback.textContent = text;
@@ -931,6 +955,7 @@ function wire() {
     if (button.dataset.cancel) {
       changeAccount(current => cancelOrder(current,button.dataset.cancel)).then(renderPrices).catch(error => message(error.message,'down'));
     }
+    if (button.dataset.close) closePosition(button.dataset.close);
     if (button.dataset.fund) openFunding(button.dataset.fund);
     if (button.dataset.fundSize) {
       const raw = button.dataset.fundSize;

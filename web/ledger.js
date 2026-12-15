@@ -60,7 +60,9 @@ function fillOrder(account,order,price,time) {
   } else {
     const soldCost = current.units > 0 ? Math.round(current.cost * units / current.units) : 0;
     const remaining = current.units - units;
-    if (remaining <= epsilon) { delete account.positions[order.id]; closed = true; }
+    // Close the position outright when the leftover is gone, or is dust worth
+    // under a cent — so selling out never leaves a speck behind in open positions.
+    if (remaining <= epsilon || Math.round(remaining * price * 100) < 1) { delete account.positions[order.id]; closed = true; }
     else account.positions[order.id] = {units:remaining,cost:current.cost - soldCost};
     account.cash += amount;
     realized = amount - soldCost;
