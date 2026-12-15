@@ -818,11 +818,13 @@ function applyAuthUi(name) {
 }
 
 function showGate() {
+  document.documentElement.classList.remove('booting');
   document.body.classList.add('gated');
   openAuth('login');
 }
 
 function hideGate() {
+  document.documentElement.classList.remove('booting');
   document.body.classList.remove('gated');
 }
 

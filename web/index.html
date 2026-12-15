@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Skynet</title><link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml"><link rel="stylesheet" href="/styles.css"><script type="module" src="/app.js"></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Skynet</title><link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml"><link rel="stylesheet" href="/styles.css"><script>document.documentElement.classList.add('booting')</script><script type="module" src="/app.js"></script></head>
 <body class="gated">
 <header class="bar"><div class="bar-inner">
   <a class="brand" href="/" aria-label="Skynet"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Skynet</span></a>
@@ -90,7 +90,7 @@
     <form id="auth-form">
       <div class="auth-field" data-field="email"><label for="auth-email">Email</label><div class="amount"><input id="auth-email" type="email" autocomplete="email" placeholder="you@example.com"></div></div>
       <div class="auth-field" data-field="password"><label for="auth-password" id="auth-password-label">Password</label><div class="amount"><input id="auth-password" type="password" autocomplete="current-password" placeholder="At least 6 characters"><button type="button" class="reveal" data-reveal="auth-password" aria-label="Show password">Show</button></div></div>
-      <div class="auth-field" data-field="confirm"><label for="auth-confirm">Confirm password</label><div class="amount"><input id="auth-confirm" type="password" autocomplete="new-password" placeholder="Re-enter password"><button type="button" class="reveal" data-reveal="auth-confirm" aria-label="Show password">Show</button></div></div>
+      <div class="auth-field" data-field="confirm" hidden><label for="auth-confirm">Confirm password</label><div class="amount"><input id="auth-confirm" type="password" autocomplete="new-password" placeholder="Re-enter password"><button type="button" class="reveal" data-reveal="auth-confirm" aria-label="Show password">Show</button></div></div>
       <button type="submit" class="trade-btn" id="auth-submit">Log in</button>
       <p id="auth-feedback" class="message" role="status"></p>
       <div class="auth-links">
