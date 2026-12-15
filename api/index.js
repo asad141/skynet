@@ -54,15 +54,15 @@ export default async function handler(req, res) {
     catch { return sendJson(res, 400, {error:'Invalid request body.'}); }
     try {
       if (pathname === '/api/auth/signup') {
-        const {token, user} = signup(body.email, body.password, body.confirm);
+        const {token, user} = await signup(body.email, body.password, body.confirm);
         return sendJson(res, 200, {name:user.name, email:user.email}, sessionCookie(token));
       }
       if (pathname === '/api/auth/login') {
-        const {token, user} = login(body.email, body.password);
+        const {token, user} = await login(body.email, body.password);
         return sendJson(res, 200, {name:user.name, email:user.email}, sessionCookie(token));
       }
       if (pathname === '/api/auth/logout') {
-        logout(cookies.skynet_session);
+        await logout(cookies.skynet_session);
         return sendJson(res, 200, {ok:true}, clearedCookie);
       }
       return sendJson(res, 404, {error:'Unknown endpoint.'});
@@ -74,7 +74,7 @@ export default async function handler(req, res) {
   // Market-data routes run through the worker.
   const env = {
     ...process.env,
-    resolveIdentity:async (request) => resolveSession(parseCookies(request.headers.get('cookie')).skynet_session),
+    resolveIdentity:async (request) => await resolveSession(parseCookies(request.headers.get('cookie')).skynet_session),
   };
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) if (typeof value === 'string') headers.set(key, value);

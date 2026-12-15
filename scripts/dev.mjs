@@ -37,7 +37,7 @@ const env = {
   SKYNET_MARKET_DATA_URL:process.env.SKYNET_MARKET_DATA_URL,
   SKYNET_MARKET_DATA_TOKEN:process.env.SKYNET_MARKET_DATA_TOKEN,
   SKYNET_MARKET_DATA_HISTORY:process.env.SKYNET_MARKET_DATA_HISTORY,
-  resolveIdentity:async (request) => resolveSession(parseCookies(request.headers.get('cookie')).skynet_session),
+  resolveIdentity:async (request) => await resolveSession(parseCookies(request.headers.get('cookie')).skynet_session),
 };
 
 async function handleAuth(incoming, outgoing, pathname) {
@@ -53,15 +53,15 @@ async function handleAuth(incoming, outgoing, pathname) {
   const session = (user, token) => json(200, {name:user.name, email:user.email}, {'Set-Cookie':sessionCookie(token)});
   try {
     if (pathname === '/api/auth/signup') {
-      const {token, user} = signup(body.email, body.password, body.confirm);
+      const {token, user} = await signup(body.email, body.password, body.confirm);
       return session(user, token);
     }
     if (pathname === '/api/auth/login') {
-      const {token, user} = login(body.email, body.password);
+      const {token, user} = await login(body.email, body.password);
       return session(user, token);
     }
     if (pathname === '/api/auth/logout') {
-      logout(cookies.skynet_session);
+      await logout(cookies.skynet_session);
       return json(200, {ok:true}, {'Set-Cookie':clearedCookie});
     }
     return json(404, {error:'Unknown endpoint.'});
