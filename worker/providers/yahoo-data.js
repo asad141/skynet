@@ -62,7 +62,7 @@ async function yahooQuotes(items) {
   const symbols = [...new Set(items.map(item => YAHOO[item.id]).filter(Boolean))];
   if (!symbols.length) return {};
   try {
-    const rows = await cached('yahoo-spark', 12, () => yahooSpark(symbols));
+    const rows = await cached('yahoo-spark', 4, () => yahooSpark(symbols));
     const out = {};
     for (const row of rows) {
       const id = FROM_YAHOO[row.symbol];

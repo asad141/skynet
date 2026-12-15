@@ -50,6 +50,13 @@ let authView = 'login';
 let signoutUrl = null;
 let account = freshAccount();
 const observations = new Map();
+// Real-time crypto price socket (Kraken WebSocket v2) state.
+const socketTick = new Map();
+let priceSocket = null;
+let socketRetry = 0;
+let socketTimer = null;
+let liveDirty = false;
+let liveFlushStarted = false;
 
 function getStorage(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
@@ -359,6 +366,9 @@ async function updateQuotes() {
   try {
     const latest = await request('/api/quotes');
     for (const item of instruments) {
+      // Skip instruments the real-time socket is already feeding, so the slower
+      // REST poll never overwrites a fresh tick with a stale cached value.
+      if (socketTick.get(item.id) > Date.now() - 15000) continue;
       if (latest[item.id]) quotes[item.id] = latest[item.id];
       else if (quotes[item.id]) quotes[item.id] = {...quotes[item.id],feed:'stale'};
       const value = latest[item.id];
@@ -386,6 +396,77 @@ async function updateQuotes() {
     drawChart();
     await checkOrders();
   }
+}
+
+// --- Real-time crypto quotes via Kraken WebSocket v2 -----------------------
+// Kraken pushes a ticker update on every trade, so crypto prices move
+// tick-by-tick like a pro terminal instead of waiting for the REST poll.
+// v2 symbols use the "BTC/USD" form, which already equals item.symbol here.
+function cryptoSocketSymbols() {
+  return instruments.filter(item => item.category === 'Crypto').map(item => item.symbol);
+}
+function socketIdFor(symbol) {
+  const item = instruments.find(entry => entry.category === 'Crypto' && entry.symbol === symbol);
+  return item ? item.id : null;
+}
+// Coalesce bursts of ticks into at most ~8 repaints/sec of the live widgets.
+function startLiveFlush() {
+  if (liveFlushStarted) return;
+  liveFlushStarted = true;
+  let last = 0;
+  const loop = (now) => {
+    if (liveDirty && !document.hidden && mode === 'live' && now - last >= 120) {
+      last = now;
+      liveDirty = false;
+      renderStrip();
+      renderWatch();
+      renderQuote();
+      renderOrder();
+      drawChart();
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+function connectPriceSocket() {
+  if (mode !== 'live' || typeof WebSocket === 'undefined' || priceSocket) return;
+  const symbols = cryptoSocketSymbols();
+  if (!symbols.length) return;
+  let socket;
+  try { socket = new WebSocket('wss://ws.kraken.com/v2'); }
+  catch { return; }
+  priceSocket = socket;
+  socket.addEventListener('open', () => {
+    socketRetry = 0;
+    socket.send(JSON.stringify({method:'subscribe', params:{channel:'ticker', symbol:symbols}}));
+  });
+  socket.addEventListener('message', event => {
+    let packet;
+    try { packet = JSON.parse(event.data); } catch { return; }
+    if (packet.channel !== 'ticker' || !Array.isArray(packet.data)) return;
+    const now = Date.now();
+    for (const row of packet.data) {
+      const id = socketIdFor(row.symbol);
+      if (!id) continue;
+      const price = Number(row.last);
+      if (!Number.isFinite(price) || price <= 0) continue;
+      const changePct = Number(row.change_pct);
+      quotes[id] = {price, change:Number.isFinite(changePct) ? changePct : quotes[id]?.change ?? null, feed:'live', time:now, source:'Kraken'};
+      socketTick.set(id, now);
+    }
+    feedError = false;
+    feedChecked = true;
+    liveDirty = true;
+  });
+  const reconnect = () => {
+    if (priceSocket === socket) priceSocket = null;
+    clearTimeout(socketTimer);
+    if (mode !== 'live') return;
+    socketRetry = Math.min(socketRetry + 1, 6);
+    socketTimer = setTimeout(connectPriceSocket, 800 * socketRetry);
+  };
+  socket.addEventListener('close', reconnect);
+  socket.addEventListener('error', () => { try { socket.close(); } catch {} });
 }
 
 function sampleCandles(market, minutes) {
@@ -952,6 +1033,7 @@ async function start() {
     renderPrices();
     loadChart();
     if (mode === 'live') await updateQuotes();
+    if (mode === 'live') { connectPriceSocket(); startLiveFlush(); }
     setInterval(() => {if (!document.hidden && mode === 'live') updateQuotes();},5000);
     setInterval(() => {
       if (document.hidden || mode !== 'sample') return;
@@ -960,6 +1042,11 @@ async function start() {
       checkOrders();
     },5000);
     setInterval(() => {if (!document.hidden && mode === 'live' && (selected().pair || customHistoryEnabled)) loadChart({refresh:true});},60000);
+    // Keep order fills in step with real-time ticks (not just the 5s poll).
+    setInterval(() => {if (!document.hidden && mode === 'live') checkOrders();},2000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && mode === 'live' && !priceSocket) connectPriceSocket();
+    });
   } catch (error) {
     showGate();
     authError(error.message || 'Unable to load. Please try again.');
