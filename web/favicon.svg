@@ -1,14 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="skynet" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#9a7cff"/>
-      <stop offset="1" stop-color="#7d5cf0"/>
+    <linearGradient id="skynet-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9f82ff"/>
+      <stop offset="1" stop-color="#6f4ee8"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#skynet)"/>
-  <g fill="#160f30" transform="translate(1 2) skewX(-18)">
-    <rect x="20" y="21" width="27" height="5.4" rx="2.7"/>
-    <rect x="20" y="30.5" width="19" height="5.4" rx="2.7"/>
-    <rect x="20" y="40" width="10" height="5.4" rx="2.7"/>
-  </g>
+  <rect width="64" height="64" rx="15" fill="url(#skynet-bg)"/>
+  <path d="M13 45 L26 33 L37 40 L51 19 L51 51 L13 51 Z" fill="#ffffff" opacity="0.15"/>
+  <path d="M13 45 L26 33 L37 40 L51 19" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="51" cy="19" r="5.5" fill="#ffffff"/>
 </svg>
