@@ -1,4 +1,4 @@
-// Email + password account store.
+// Account store: MetaMask is the only way to sign in.
 //
 // Backend selection is automatic:
 //   • If Upstash Redis REST credentials are present in the environment
@@ -9,14 +9,16 @@
 //   • Otherwise it falls back to a local .data/users.json file so `npm run dev`
 //     keeps working offline with no setup.
 //
-// Passwords are hashed with scrypt + a per-user salt (no plaintext is stored).
+// Accounts from the earlier email login stay stored but cannot be used.
 // This is a paper-trading demo convenience, not a hardened auth service.
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {randomBytes, scryptSync, timingSafeEqual} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
+import {checksumAddress, recoverSigner} from './eth-signature.mjs';
 
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // sessions live for 30 days
+const CHALLENGE_TTL_SECONDS = 60 * 5;
 
 // ---- Upstash Redis REST backend -------------------------------------------
 const REST_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
@@ -24,6 +26,7 @@ const REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_A
 const useRedis = Boolean(REST_URL && REST_TOKEN);
 
 const userKey = (email) => 'skynet:user:' + email;
+const challengeKey = (nonce) => 'skynet:challenge:' + nonce;
 const sessionKey = (token) => 'skynet:session:' + token;
 
 // Run a single Redis command, e.g. ['SET', key, value, 'EX', '3600'].
@@ -63,7 +66,8 @@ function persistFile() {
 }
 
 // ---- Storage abstraction ---------------------------------------------------
-// User record: {salt, hash, created}. Session value: the account email.
+// User record: {created}. Keys and session values are wallet:0x… (the helpers
+// below still say email, the name used in stored sessions).
 async function getUser(email) {
   if (useRedis) {
     const raw = await redis(['GET', userKey(email)]);
@@ -99,55 +103,75 @@ async function dropSession(token) {
   if (db.sessions[token]) { delete db.sessions[token]; persistFile(); }
 }
 
-// ---- Hashing + validation --------------------------------------------------
-const normalizeEmail = (value) => String(value ?? '').trim().toLowerCase();
-const emailLooksValid = (value) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
+// Sign-in messages waiting for a signature. Taking one also removes it.
+const challenges = new Map();
+async function putChallenge(nonce, value) {
+  if (useRedis) { await redis(['SET', challengeKey(nonce), JSON.stringify(value), 'EX', String(CHALLENGE_TTL_SECONDS)]); return; }
+  if (challenges.size >= 1000) challenges.delete(challenges.keys().next().value);
+  challenges.set(nonce, {...value, expires:Date.now() + CHALLENGE_TTL_SECONDS * 1000});
+}
+async function takeChallenge(nonce) {
+  if (useRedis) {
+    const raw = await redis(['GETDEL', challengeKey(nonce)]);
+    return raw ? JSON.parse(raw) : null;
+  }
+  const value = challenges.get(nonce);
+  challenges.delete(nonce);
+  return value && value.expires > Date.now() ? value : null;
+}
 
-function hashPassword(password, salt = randomBytes(16).toString('hex')) {
-  return {salt, hash: scryptSync(password, salt, 64).toString('hex')};
+// ---- Users + sessions ------------------------------------------------------
+const isWallet = (id) => /^wallet:0x[0-9a-f]{40}$/.test(id);
+function toUser(id) {
+  const address = checksumAddress(id.slice(7));
+  return {id, name:address.slice(0, 6) + '…' + address.slice(-4)};
 }
-function samePassword(record, password) {
-  const attempt = hashPassword(password, record.salt);
-  return record.hash.length === attempt.hash.length &&
-    timingSafeEqual(Buffer.from(record.hash, 'hex'), Buffer.from(attempt.hash, 'hex'));
-}
-function requirePassword(password, confirm) {
-  if (typeof password !== 'string' || password.length < 6) throw new Error('Password must be at least 6 characters.');
-  if (confirm !== undefined && password !== confirm) throw new Error('Passwords do not match.');
-}
-function toUser(email) {
-  return {id:'email:' + email, name:email.split('@')[0], email};
-}
-async function startSession(email) {
+async function startSession(id) {
   const token = randomBytes(24).toString('hex');
-  await putSession(token, email);
+  await putSession(token, id);
   return token;
 }
 
 // ---- Public API ------------------------------------------------------------
-export async function signup(email, password, confirm) {
-  email = normalizeEmail(email);
-  if (!emailLooksValid(email)) throw new Error('Enter a valid email address.');
-  requirePassword(password, confirm);
-  const created = await createUser(email, {...hashPassword(password), created:Date.now()});
-  if (!created) throw new Error('An account with this email already exists.');
-  return {token:await startSession(email), user:toUser(email)};
+// Wallet sign-in (Sign-In with Ethereum, EIP-4361). The server writes the
+// message, the wallet signs it, and each message works once for five minutes.
+export async function walletChallenge(address, chain, origin) {
+  if (!/^0x[0-9a-f]{40}$/i.test(address)) throw new Error('MetaMask did not share a valid address.');
+  const nonce = randomBytes(16).toString('hex');
+  const now = Date.now();
+  const message = [
+    origin.host + ' wants you to sign in with your Ethereum account:',
+    checksumAddress(address),
+    '',
+    'Sign in to Skynet. This does not send a transaction or cost any gas.',
+    '',
+    'URI: ' + origin.origin,
+    'Version: 1',
+    'Chain ID: ' + (Number.isSafeInteger(chain) && chain > 0 ? chain : 1),
+    'Nonce: ' + nonce,
+    'Issued At: ' + new Date(now).toISOString(),
+    'Expiration Time: ' + new Date(now + CHALLENGE_TTL_SECONDS * 1000).toISOString(),
+  ].join('\n');
+  await putChallenge(nonce, {address:address.toLowerCase(), message});
+  return {nonce, message};
 }
 
-export async function login(email, password) {
-  email = normalizeEmail(email);
-  if (typeof password !== 'string' || !password) throw new Error('Enter your password.');
-  const record = await getUser(email);
-  if (record && samePassword(record, password)) return {token:await startSession(email), user:toUser(email)};
-  throw new Error('Incorrect email or password.');
+export async function walletLogin(nonce, signature) {
+  const challenge = /^[0-9a-f]{32}$/.test(nonce) ? await takeChallenge(nonce) : null;
+  if (!challenge) throw new Error('This sign-in request has expired. Please try again.');
+  const signer = recoverSigner(challenge.message, String(signature));
+  if (signer?.toLowerCase() !== challenge.address) throw new Error('The signature does not match this wallet.');
+  const id = 'wallet:' + challenge.address;
+  await createUser(id, {created:Date.now()}); // The first sign-in opens the account.
+  return {token:await startSession(id), user:toUser(id)};
 }
 
 export async function resolveSession(token) {
   if (!token) return null;
-  const email = await getSessionEmail(token);
-  if (!email) return null;
-  if (!(await getUser(email))) return null;
-  return toUser(email);
+  const id = await getSessionEmail(token);
+  // Sessions from the earlier email login are no longer accepted.
+  if (!isWallet(id) || !(await getUser(id))) return null;
+  return toUser(id);
 }
 
 export async function logout(token) {

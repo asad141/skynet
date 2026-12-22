@@ -1,12 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="skynet-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#9f82ff"/>
-      <stop offset="1" stop-color="#6f4ee8"/>
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="15" fill="url(#skynet-bg)"/>
-  <path d="M13 45 L26 33 L37 40 L51 19 L51 51 L13 51 Z" fill="#ffffff" opacity="0.15"/>
-  <path d="M13 45 L26 33 L37 40 L51 19" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="51" cy="19" r="5.5" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#98ac7a"/><stop offset="1" stop-color="#42522f"/></linearGradient></defs>
+  <rect x="10" y="10" width="236" height="236" rx="60" fill="url(#g)"/>
+  <path d="M56 185 113 118l30 32 48-62" fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M194 40q5 32 37 37-32 5-37 37-5-32-37-37 32-5 37-37Z" fill="#fff"/>
 </svg>

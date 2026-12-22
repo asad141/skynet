@@ -13,7 +13,6 @@ const signedPercent = (value) => value == null ? '—' : (value >= 0 ? '+' : '')
 const tone = (value) => value == null || value === 0 ? '' : value > 0 ? 'up' : 'down';
 const dollars = (cents) => money.format(cents / 100);
 const numberPrice = (market, value) => value == null ? '—' : value.toLocaleString('en-US', {minimumFractionDigits:market.digits, maximumFractionDigits:market.digits});
-const sourceStatus = {live:'Live quote',closed:'Market closed',stale:'Last quote',sample:'Sample quote'};
 
 let scope = '';
 let instruments = [];
@@ -27,8 +26,11 @@ let starred = new Set();
 let starredOnly = false;
 let mode = 'live';
 let interval = 15;
-let portfolioView = 'positions';
-let ordersView = 'open';
+let view = 'trade';
+let dockView = 'positions';
+let historyView = 'trades';
+let marketsCategory = 'All';
+let palette = {};
 let orderType = 'market';
 let fundingDirection = 'deposit';
 let fundingReview = false;
@@ -44,14 +46,18 @@ let requestNumber = 0;
 let chartPointer = null;
 let useMax = false;
 let submitting = false;
+let review = null;
 let authed = false;
 let ready = false;
-let authView = 'login';
 let signoutUrl = null;
 let account = freshAccount();
 const observations = new Map();
 // Real-time crypto price socket (Kraken WebSocket v2) state.
 const socketTick = new Map();
+let quotesAt = 0;
+// How long the review popup shows an order being placed. The fill uses the
+// price at the end of this wait.
+const PROCESSING_MS = 3000;
 let priceSocket = null;
 let socketRetry = 0;
 let socketTimer = null;
@@ -99,8 +105,21 @@ function quoteLabel(item, value) {
 function cashAmount() {
   return Math.round(Number($('amount').value) * 100);
 }
-function badge(item) {
-  return '<span class="badge ' + item.color + '" aria-hidden="true">' + item.icon + '</span>';
+function icon(name) {
+  return '<svg class="icon"><use href="#i-' + name + '"/></svg>';
+}
+function setText(target,value) {
+  if (target.textContent !== value) target.textContent = value;
+}
+// Every element with data-fig="name" shows the same account figure.
+function figure(name,value,style='') {
+  for (const target of all('[data-fig="' + name + '"]')) {
+    setText(target,value);
+    target.className = style;
+  }
+}
+function signedDollars(cents) {
+  return cents == null ? '—' : (cents > 0 ? '+' : '') + dollars(cents);
 }
 function stateButton(button, active) {
   button.classList.toggle('active', active);
@@ -110,6 +129,53 @@ function message(value, style='') {
   const target = $('order-message');
   target.textContent = value;
   target.className = 'message ' + style;
+}
+const orderHint = () => orderType === 'market' ? 'Orders fill at live market prices.' : 'Fills when the reference price reaches your condition.';
+
+// Toasts: tone is up (done), info (waiting or ended) or down (failed).
+const toastIcons = {up:'check',info:'clock',down:'alert'};
+function dismissToast(toast) {
+  clearTimeout(toast.timer);
+  toast.remove();
+  const stack = $('toasts');
+  if (!stack.children.length && stack.matches(':popover-open')) stack.hidePopover();
+}
+function notify(tone,title,text='') {
+  const stack = $('toasts');
+  if (!stack.showPopover) return;
+  // A repeat of the same news replaces the earlier toast.
+  const key = tone + title + text;
+  for (const entry of [...stack.children]) if (entry.key === key) dismissToast(entry);
+  while (stack.children.length >= 3) dismissToast(stack.firstElementChild);
+  const toast = document.createElement('div');
+  toast.key = key;
+  toast.className = 'toast';
+  toast.dataset.tone = tone;
+  toast.setAttribute('role',tone === 'down' ? 'alert' : 'status');
+  toast.innerHTML = '<span class="toast-icon">' + icon(toastIcons[tone]) + '</span><div><p class="toast-title"></p><p class="toast-text"></p></div><button class="toast-close" type="button" aria-label="Dismiss">' + icon('x') + '</button>';
+  toast.querySelector('.toast-title').textContent = title;
+  toast.querySelector('.toast-text').textContent = text;
+  const wait = () => {
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => dismissToast(toast),tone === 'down' ? 8000 : 5000);
+  };
+  toast.querySelector('button').addEventListener('click',() => dismissToast(toast));
+  toast.addEventListener('pointerenter',() => clearTimeout(toast.timer));
+  toast.addEventListener('pointerleave',wait);
+  // Reopen the popover so it sits above a dialog opened since.
+  if (stack.matches(':popover-open')) stack.hidePopover();
+  stack.append(toast);
+  stack.showPopover();
+  wait();
+}
+function notifyOrder(order) {
+  const item = instruments.find(entry => entry.id === order.id);
+  const name = orderTypes[order.type] + ' ' + order.side;
+  if (order.status === 'Filled') {
+    notify('up',(order.side === 'buy' ? 'Bought ' : 'Sold ') + item.symbol,qty.format(order.units) + ' ' + item.id + ' at ' + numberPrice(item,order.fillPrice) + ' · ' + dollars(order.amount));
+  } else if (order.status === 'Open') {
+    notify('info',name + ' order placed',item.symbol + ' · waiting for ' + numberPrice(item,order.trigger));
+  } else notify('info','Order ' + order.status.toLowerCase(),item.symbol + ' · ' + name + ' at ' + numberPrice(item,order.trigger));
 }
 async function request(path) {
   const response = await fetch(path, {cache:'no-store'});
@@ -122,77 +188,92 @@ async function request(path) {
   return result;
 }
 
-function renderStrip() {
-  const strip = $('market-strip');
-  if (!strip.childElementCount) {
-    strip.innerHTML = ['BTC','ETH','EUR','XAU'].map(id => {
-      const item = instruments.find(entry => entry.id === id);
-      return '<button type="button" class="market-card" data-market="' + id + '">' + badge(item) +
-        '<span><strong>' + item.symbol + '</strong><small>' + item.name.split(' / ')[0] + '</small></span><span class="market-price"><strong></strong><small></small></span></button>';
-    }).join('');
+
+function matches(item,group,query) {
+  return (group === 'All' || group === item.category) &&
+    [item.symbol,item.name,item.category].some(value => value.toLowerCase().includes(query));
+}
+function pickButton(item) {
+  return '<button type="button" class="wl-pick" data-market="' + item.id + '"><b>' + item.symbol + '</b><small>' + item.name + '</small></button>';
+}
+function starButton(item) {
+  return '<button type="button" class="star" data-star="' + item.id + '" aria-label="Favourite ' + item.symbol + '">' + icon('star') + '</button>';
+}
+// Rows are built once per list and then updated in place on every tick.
+function fillRows(target,items,build,emptyMarkup) {
+  const ids = items.map(item => item.id).join(',');
+  if (target.dataset.ids !== ids) {
+    target.dataset.ids = ids;
+    target.innerHTML = items.length ? items.map(build).join('') : emptyMarkup;
   }
-  for (const tile of strip.children) {
-    const item = instruments.find(entry => entry.id === tile.dataset.market);
+  if (!items.length) return;
+  for (const [index,row] of [...target.children].entries()) {
+    const item = items[index];
     const value = quote(item);
-    stateButton(tile, item.id === marketId);
-    tile.querySelector('.market-price strong').textContent = quoteLabel(item, value);
-    const change = tile.querySelector('.market-price small');
-    change.textContent = value?.change == null ? sourceStatus[value?.feed] ?? unavailableLabel(item) : signedPercent(value.change);
-    change.className = tone(value?.change);
+    row.classList.toggle('is-selected',item.id === marketId);
+    setText(row.querySelector('.px'),quoteLabel(item,value));
+    const change = row.querySelector('.chg');
+    setText(change,value?.change == null ? '—' : signedPercent(value.change));
+    change.className = 'chg ' + tone(value?.change);
+    row.querySelector('.star').setAttribute('aria-pressed',String(starred.has(item.id)));
+    const session = row.querySelector('.session');
+    if (session) setText(session,sessionLabel(item,value));
   }
+}
+function sessionLabel(item,value) {
+  return value ? {live:'Open',closed:'Market closed',stale:'Last quote',sample:'Sample data'}[value.feed] : unavailableLabel(item);
 }
 
 function renderWatch() {
   const query = $('search').value.trim().toLowerCase();
-  const visible = instruments.filter(item => (category === 'All' || category === item.category) &&
-    (!starredOnly || starred.has(item.id)) && [item.symbol,item.name,item.category].some(value => value.toLowerCase().includes(query)));
-  const rows = $('watch-rows');
-  const ids = visible.map(item => item.id).join(',');
-  if (rows.dataset.ids !== ids) {
-    rows.dataset.ids = ids;
-    rows.innerHTML = visible.length ? visible.map(item =>
-      '<button type="button" class="watch-row" data-market="' + item.id + '">' + badge(item) +
-      '<span class="watch-names"><strong>' + item.symbol + '</strong><small>' + item.name + '</small></span><span class="watch-price"><strong></strong><small></small></span></button>'
-    ).join('') : '<p class="empty-table">No matching instruments.</p>';
-  }
-  for (const [index,row] of [...rows.querySelectorAll('button')].entries()) {
-    const item = visible[index];
-    const value = quote(item);
-    stateButton(row, item.id === marketId);
-    row.classList.toggle('only-sample',mode === 'live' && sampleOnly(item));
-    row.querySelector('.watch-price strong').textContent = quoteLabel(item, value);
-    const change = row.querySelector('.watch-price small');
-    change.textContent = value?.change == null ? sourceStatus[value?.feed] ?? unavailableLabel(item) : signedPercent(value.change);
-    change.className = tone(value?.change);
-  }
+  const visible = instruments.filter(item => matches(item,category,query) && (!starredOnly || starred.has(item.id)));
+  fillRows($('watch-rows'),visible,item => '<div class="wl-row">' + pickButton(item) +
+    '<span class="px"></span><span class="chg"></span>' + starButton(item) + '</div>',emptyState('No matching instruments','Try another search or category.'));
+  const live = visible.filter(item => canFill(quote(item))).length;
+  setText($('watch-count'),visible.length + ' instruments · ' + live + (mode === 'sample' ? ' quoted' : ' live'));
+  if (view === 'markets') renderMarkets();
+}
+
+function renderMarkets() {
+  const query = $('markets-search').value.trim().toLowerCase();
+  fillRows($('markets-rows'),instruments.filter(item => matches(item,marketsCategory,query)),item => '<tr><td>' + pickButton(item) +
+    '</td><td class="r"><span class="px"></span></td><td class="r"><span class="chg"></span></td><td class="hide-sm muted">' + item.category +
+    '</td><td class="hide-sm muted session"></td><td class="r">' + starButton(item) + '</td></tr>',
+    '<tr><td colspan="6">' + emptyState('No matching instruments','Try another search or class.') + '</td></tr>');
 }
 
 function renderQuote() {
+  renderReview();
   const item = selected();
   const value = quote(item);
   const liveCount = instruments.filter(entry => canFill(quote(entry))).length;
-  const status = $('feed-state');
-  status.dataset.tone = mode === 'sample' ? 'sample' : liveCount ? 'live' : 'wait';
-  status.textContent = mode === 'sample' ? 'Sample data active' : liveCount ? liveCount + ' markets with live quotes' :
-    feedError ? 'Market data unavailable' : feedChecked ? 'No fresh quotes' : 'Connecting to markets';
-  $('selected-price').textContent = quoteLabel(item,value);
+  const feedText = mode === 'sample' ? 'Sample data' : liveCount ? liveCount + ' live markets' :
+    feedError ? 'Market data unavailable' : feedChecked ? 'No fresh quotes' : 'Connecting';
+  for (const target of all('[data-feed]')) {
+    target.dataset.tone = mode === 'live' && liveCount ? 'live' : 'wait';
+    setText(target,feedText);
+  }
+  const price = quoteLabel(item,value);
+  setText($('selected-price'),price);
+  for (const target of all('[data-price]')) setText(target,price);
   const change = $('selected-change');
-  change.textContent = value?.change == null ? sourceStatus[value?.feed] ?? (mode === 'live' && sampleOnly(item) ? 'Sample data available' : '') : signedPercent(value.change) +
-    (value.feed === 'closed' || value.feed === 'stale' ? ' · ' + sourceStatus[value.feed] : '');
+  setText(change,value?.change == null ? '—' : signedPercent(value.change));
   change.className = tone(value?.change);
-  $('chart-time').textContent = value?.time ? 'Quote ' + utc.format(value.time) + ' UTC' : '';
+  const status = $('selected-status');
+  status.dataset.tone = value?.feed === 'live' ? 'live' : value?.feed === 'closed' ? 'closed' : 'wait';
+  setText(status,value ? value.feed === 'live' ? 'Online' : sessionLabel(item,value) : feedChecked ? unavailableLabel(item) : 'Connecting');
+  setText($('chart-time'),value?.time ? 'Quote ' + utc.format(value.time) + ' UTC' : '');
 }
 
 function renderMarket() {
   const item = selected();
-  $('chart-icon').innerHTML = badge(item);
   $('selected-symbol').textContent = item.symbol;
-  $('selected-name').textContent = item.name + ' · ' + item.category;
-  const market = $('order-market');
-  market.innerHTML = badge(item) + '<span>' + item.symbol + '</span><small>' + (mode === 'live' && sampleOnly(item) ? 'Sample only' : item.category) + '</small>';
+  $('selected-tag').textContent = item.category;
+  $('selected-name').textContent = item.name;
+  $('ticket-symbol').textContent = item.symbol;
+  $('ticket-name').textContent = item.name;
   const star = $('star-symbol');
   const marked = starred.has(item.id);
-  star.textContent = marked ? '★' : '☆';
   stateButton(star, marked);
   star.title = marked ? 'Remove from favourites' : 'Add to favourites';
   star.setAttribute('aria-label',star.title);
@@ -225,7 +306,14 @@ function renderOrder() {
   $('order-qty').textContent = quantity === null ? '—' : qty.format(quantity) + ' ' + item.id;
   $('order-available-label').textContent = side === 'buy' ? 'Available cash' : 'Available to sell';
   $('order-cash').textContent = side === 'buy' ? dollars(spendable) : qty.format(units) + ' ' + item.id;
-  $('trade-button').textContent = conditional ? 'Place ' + orderType + ' ' + side : 'Place ' + side + ' order';
+  const after = Number.isFinite(amount) ? side === 'buy' ? spendable - amount : spendable + amount : null;
+  $('order-after').textContent = after == null ? '—' : dollars(after);
+  $('order-after').className = after < 0 ? 'down' : '';
+  const button = $('trade-button');
+  button.textContent = (conditional ? 'Place ' + side + ' ' + orderType : (side === 'buy' ? 'Buy ' : 'Sell ') + item.symbol) +
+    (amount > 0 ? ' · ' + dollars(amount) : '');
+  button.classList.toggle('buy',side === 'buy');
+  button.classList.toggle('sell',side === 'sell');
   const priced = conditional ? basis > 0 && (mode === 'sample' || !sampleOnly(item)) : canFill(value);
   const amountNum = Number($('amount').value);
   let reason = '';
@@ -255,92 +343,113 @@ function renderPortfolio() {
   const entries = Object.entries(account.positions).filter(([,position]) => position.units > 0);
   const rows = entries.map(([id, position]) => {
     const item = instruments.find(entry => entry.id === id);
-    return {item, position, value:quote(item)};
+    const value = quote(item);
+    return {item, position, value, worth:value ? Math.round(position.units * value.price * 100) : null};
   });
   const valued = rows.every(row => row.value);
-  const equity = valued ? account.cash + rows.reduce((sum,row) => sum + Math.round(row.position.units * row.value.price * 100), 0) : null;
+  const worth = valued ? rows.reduce((sum,row) => sum + row.worth, 0) : null;
   const invested = rows.reduce((sum,row) => sum + row.position.cost, 0);
-  $('equity').textContent = equity == null ? '—' : dollars(equity);
-  $('invested').textContent = dollars(invested);
-  $('cash').textContent = dollars(account.cash);
-  const pnl = $('pnl');
-  const difference = equity == null ? null : equity - startingCash - account.netFunding;
-  pnl.textContent = difference == null ? '—' : (difference > 0 ? '+' : '') + dollars(difference);
-  pnl.className = tone(difference);
-  $('hero-equity').textContent = $('equity').textContent;
-  $('hero-pnl').textContent = pnl.textContent + ' P&L';
-  $('hero-pnl').className = 'metric-tag ' + tone(difference);
-  $('hero-cash').textContent = dollars(availableCash(account));
-  $('hero-reserved').textContent = dollars(account.cash - availableCash(account));
-  $('position-count').textContent = String(entries.length);
-  $('portfolio-mode').textContent = mode === 'sample' ? 'Sample data' : 'Market data';
-  const target = $('portfolio-detail');
-  if (portfolioView === 'positions') {
-    target.innerHTML = rows.length ? table(['Instrument','Quantity','Avg. entry','Market value','Open P&L',''],rows.map(({item,position,value}) => {
-      const marketValue = value ? Math.round(position.units * value.price * 100) : null;
-      const profit = marketValue == null ? null : marketValue - position.cost;
-      const close = canFill(value)
-        ? '<button type="button" class="table-action close-position" data-close="' + item.id + '" aria-label="Close ' + item.symbol + ' position">Close</button>'
-        : '<span class="status-text">No quote</span>';
-      return '<tr><td>' + item.symbol + '</td><td>' + qty.format(position.units) + '</td><td>' +
-        numberPrice(item,position.cost / 100 / position.units) + '</td><td>' + (marketValue == null ? '—' : dollars(marketValue)) +
-        '</td><td class="' + tone(profit) + '">' + (profit == null ? '—' : dollars(profit)) + '</td><td>' + close + '</td></tr>';
-    }).join('')) : '<p class="empty-table">Your open positions will appear here after your first trade.</p>';
-  } else {
-    target.innerHTML = account.trades.length ? table(['Instrument','Side','Quantity','Fill price','Value','Realized P&L','Time (UTC)'],account.trades.map(trade => {
-      const item = instruments.find(entry => entry.id === trade.id);
-      const realized = trade.side === 'sell' && trade.realized != null ? trade.realized : null;
-      const realizedCell = realized == null ? '—' : (realized > 0 ? '+' : '') + dollars(realized);
-      const closedTag = trade.closed ? ' <span class="pos-closed">Closed</span>' : '';
-      return '<tr><td>' + item.symbol + '</td><td class="' + (trade.side === 'buy' ? 'up' : 'down') + '">' + trade.side.toUpperCase() + closedTag +
-        '</td><td>' + qty.format(trade.units) + '</td><td>' + numberPrice(item,trade.price) + '</td><td>' + dollars(trade.value) +
-        '</td><td class="' + tone(realized) + '">' + realizedCell + '</td><td>' + dateLabel.format(trade.time) + ' ' + utc.format(trade.time) + '</td></tr>';
-    }).join('')) : '<p class="empty-table">Completed trades and closed positions will appear here.</p>';
-  }
+  const equity = valued ? account.cash + worth : null;
+  const difference = valued ? equity - startingCash - account.netFunding : null;
+  const open = valued ? worth - invested : null;
+  const share = valued && equity > 0 ? worth / equity * 100 : null;
+  figure('equity',equity == null ? '—' : dollars(equity));
+  figure('invested',dollars(invested));
+  figure('cash',dollars(account.cash));
+  figure('available',dollars(availableCash(account)));
+  figure('reserved',dollars(account.cash - availableCash(account)));
+  figure('pnl',signedDollars(difference),tone(difference));
+  figure('open-pnl',signedDollars(open),tone(open));
+  figure('invested-share',share == null ? '—' : share.toFixed(1) + '%');
+  for (const bar of all('[data-gauge]')) bar.style.width = Math.min(100,share ?? 0) + '%';
+  for (const target of all('[data-count="positions"]')) setText(target,String(entries.length));
+  const content = rows.length ? table(['Instrument','>Quantity','>Avg. entry','>Price','>Market value','>Open P&L','>'],rows.map(({item,position,value,worth}) => {
+    const profit = worth == null ? null : worth - position.cost;
+    const close = canFill(value)
+      ? '<button type="button" class="table-action" data-close="' + item.id + '" aria-label="Close ' + item.symbol + ' position">Close</button>'
+      : '<span class="status-text">No quote</span>';
+    return [symbolLink(item),qty.format(position.units),numberPrice(item,position.cost / 100 / position.units),quoteLabel(item,value),
+      worth == null ? '—' : dollars(worth),'<span class="' + tone(profit) + '">' + signedDollars(profit) + '</span>',close];
+  })) : emptyState('No open positions','Your positions appear here after your first trade.');
+  updateMarkup($('portfolio-detail'),content);
+  if (dockView === 'positions') updateMarkup($('dock-detail'),content);
+  renderHistory();
 }
 
+function tradesTable() {
+  return account.trades.length ? table(['Instrument','Side','>Quantity','>Fill price','>Value','>Realized P&L','>Time (UTC)'],account.trades.map(trade => {
+    const item = instruments.find(entry => entry.id === trade.id);
+    const realized = trade.side === 'sell' && trade.realized != null ? trade.realized : null;
+    return [symbolLink(item),sideTag(trade.side) + (trade.closed ? ' <span class="tag">Closed</span>' : ''),qty.format(trade.units),numberPrice(item,trade.price),
+      dollars(trade.value),'<span class="' + tone(realized) + '">' + signedDollars(realized) + '</span>',stamp(trade.time)];
+  })) : emptyState('No trades yet','Completed trades and closed positions appear here.');
+}
+function renderHistory() {
+  updateMarkup($('history-detail'),historyView === 'trades' ? tradesTable() : ordersTable(account.orders,emptyState('No orders yet','Every order you place appears here.')));
+  if (dockView === 'history') updateMarkup($('dock-detail'),tradesTable());
+}
+function stamp(time) {
+  return dateLabel.format(time) + ' ' + utc.format(time);
+}
+function symbolLink(item) {
+  return '<button type="button" class="symbol-link" data-market="' + item.id + '">' + item.symbol + '</button>';
+}
+function sideTag(value) {
+  return '<span class="tag tag-' + (value === 'buy' ? 'up' : 'down') + '">' + value + '</span>';
+}
+function emptyState(title,text) {
+  return '<div class="empty"><b>' + title + '</b><span>' + text + '</span></div>';
+}
+
+// A header that starts with ">" right-aligns its column.
 function table(headers, rows) {
-  return '<div class="portfolio-table-wrap"><table><thead><tr>' + headers.map(label => '<th scope="col">' + label + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+  const align = headers.map(label => label.startsWith('>') ? ' class="r"' : '');
+  return '<table><thead><tr>' + headers.map((label,index) => '<th scope="col"' + align[index] + '>' + label.replace(/^>/,'') + '</th>').join('') +
+    '</tr></thead><tbody>' + rows.map(cells => '<tr>' + cells.map((cell,index) => '<td' + align[index] + '>' + cell + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
 }
 
 function renderPrices() {
-  renderStrip(); renderWatch(); renderQuote(); renderOrder(); renderPortfolio(); renderOrders(); renderFunds();
+  renderWatch(); renderQuote(); renderOrder(); renderPortfolio(); renderOrders(); renderFunds();
 }
 
-function renderOrders() {
-  $('order-mode').textContent = mode === 'sample' ? 'Sample data' : 'Market data';
-  const open = account.orders.filter(order => order.status === 'Open');
-  const rows = ordersView === 'open' ? open : account.orders;
-  $('open-count').textContent = String(open.length);
-  const target = $('orders-detail');
-  const content = rows.length ? table(['Instrument','Side','Type','Trigger','Order value','Status',''],rows.slice(0,300).map(order => {
+function ordersTable(orders,emptyMarkup) {
+  return orders.length ? table(['Instrument','Side','Type','>Trigger','>Order value','Status','>'],orders.slice(0,300).map(order => {
     const item = instruments.find(entry => entry.id === order.id);
     const value = order.status === 'Filled' ? order.amount : order.side === 'buy' ? order.budget : Math.round(order.units * order.trigger * 100);
     const details = order.type === 'market' ? 'Market' : orderTypes[order.type] + ' · ' + order.tif;
     const action = order.status === 'Open' ? '<button type="button" class="table-action" data-cancel="' + order.reference + '" aria-label="Cancel ' + item.symbol + ' ' + order.type + ' order">Cancel</button>' : '';
-    return '<tr><td>' + item.symbol + '</td><td class="' + (order.side === 'buy' ? 'up' : 'down') + '">' + order.side.toUpperCase() +
-      '</td><td>' + details + '</td><td>' + numberPrice(item,order.trigger) + '</td><td>' + dollars(value) +
-      '</td><td><span class="status-text ' + order.status.toLowerCase() + '">' + order.status + '</span></td><td>' + action + '</td></tr>';
-  }).join('')) : '<p class="empty-table">' + (ordersView === 'open' ? 'No pending orders. Place a limit or stop order to wait for a target price.' : 'Your orders will appear here.') + '</p>';
-  updateMarkup(target,content);
+    return [symbolLink(item),sideTag(order.side),details,numberPrice(item,order.trigger),dollars(value),
+      '<span class="status-text ' + order.status.toLowerCase() + '">' + order.status + '</span>',action];
+  })) : emptyMarkup;
+}
+function renderOrders() {
+  const open = account.orders.filter(order => order.status === 'Open');
+  for (const target of all('[data-count="orders"]')) setText(target,String(open.length));
+  const content = ordersTable(open,emptyState('No working orders','Place a limit or stop order to wait for a target price.'));
+  updateMarkup($('orders-detail'),content);
+  if (dockView === 'orders') updateMarkup($('dock-detail'),content);
 }
 
 function renderFunds() {
-  $('funding-mode').textContent = mode === 'sample' ? 'Sample data' : 'Market data';
-  $('funds-available').textContent = dollars(availableCash(account));
-  $('funds-in').textContent = dollars(account.funding.reduce((sum,item) => sum + (item.direction === 'deposit' ? item.amount : 0),0));
-  $('funds-out').textContent = dollars(account.funding.reduce((sum,item) => sum + (item.direction === 'withdrawal' ? item.amount : 0),0));
+  const total = (direction) => account.funding.reduce((sum,item) => sum + (item.direction === direction ? item.amount : 0),0);
+  figure('deposits',dollars(total('deposit')));
+  figure('withdrawals',dollars(total('withdrawal')));
   const rows = account.funding;
-  updateMarkup($('funds-detail'),rows.length ? table(['Reference','Type','Method','Amount','Status','Time (UTC)'],rows.slice(0,300).map(item =>
-    '<tr><td>' + item.reference + '</td><td>' + (item.direction === 'deposit' ? 'Deposit' : 'Withdrawal') + '</td><td>' +
-    item.method + '</td><td>' + dollars(item.amount) + '</td><td><span class="status-text completed">' + item.status +
-    '</span></td><td>' + dateLabel.format(item.time) + ' ' + utc.format(item.time) + '</td></tr>'
-  ).join('')) : '<p class="empty-table">Your simulated deposits and withdrawals will appear here.</p>');
+  const content = rows.length ? table(['Reference','Type','Method','>Amount','Status','>Time (UTC)'],rows.slice(0,300).map(item =>
+    [item.reference,item.direction === 'deposit' ? 'Deposit' : 'Withdrawal',item.method,dollars(item.amount),
+      '<span class="status-text completed">' + item.status + '</span>',stamp(item.time)]
+  )) : emptyState('No transactions yet','Your simulated deposits and withdrawals appear here.');
+  updateMarkup($('funds-detail'),content);
+  if (dockView === 'funds') updateMarkup($('dock-detail'),content);
 }
 function updateMarkup(target,content) {
-  if (target.savedHtml === content) return;
+  // Never swap a table while one of its buttons is being pressed.
+  if (target.savedHtml === content || target.matches(':active')) return;
+  const focused = target.contains(document.activeElement) ? {...document.activeElement.dataset} : {};
   target.savedHtml = content;
   target.innerHTML = content;
+  const [key] = Object.keys(focused);
+  if (key) [...target.querySelectorAll('[data-' + key + ']')].find(entry => entry.dataset[key] === focused[key])?.focus({preventScroll:true});
 }
 
 async function changeAccount(update,{save=true}={}) {
@@ -358,16 +467,33 @@ async function changeAccount(update,{save=true}={}) {
 async function checkOrders() {
   if (submitting || !account.orders.some(order => order.status === 'Open')) return;
   try {
-    const settled = await changeAccount(current => settleOrders(current,id => quote(instruments.find(item => item.id === id))),{save:false});
-    if (settled) renderPrices();
+    const changed = [];
+    const settled = await changeAccount(current => {
+      const open = current.orders.filter(order => order.status === 'Open');
+      const result = settleOrders(current,id => quote(instruments.find(item => item.id === id)));
+      changed.push(...open.filter(order => order.status !== 'Open'));
+      return result;
+    },{save:false});
+    if (settled) {
+      renderPrices();
+      changed.forEach(notifyOrder);
+    }
   } catch (error) {
-    message(error.message,'down');
+    notify('down','Orders could not be updated',error.message);
   }
+}
+
+// A live price from the socket or a recent poll can fill an order at once;
+// anything older is refreshed first.
+function priceIsFresh(item) {
+  if (mode !== 'live') return true;
+  return canFill(quote(item)) && (socketTick.get(item.id) > Date.now() - 15000 || quotesAt > Date.now() - 10000);
 }
 
 async function updateQuotes() {
   try {
     const latest = await request('/api/quotes');
+    quotesAt = Date.now();
     for (const item of instruments) {
       // Skip instruments the real-time socket is already feeding, so the slower
       // REST poll never overwrites a fresh tick with a stale cached value.
@@ -417,15 +543,19 @@ function startLiveFlush() {
   if (liveFlushStarted) return;
   liveFlushStarted = true;
   let last = 0;
+  let lastPortfolio = 0;
   const loop = (now) => {
     if (liveDirty && !document.hidden && mode === 'live' && now - last >= 120) {
       last = now;
       liveDirty = false;
-      renderStrip();
       renderWatch();
       renderQuote();
       renderOrder();
       drawChart();
+      if (now - lastPortfolio >= 1000) {
+        lastPortfolio = now;
+        renderPortfolio();
+      }
     }
     requestAnimationFrame(loop);
   };
@@ -576,7 +706,7 @@ function drawChart() {
   $('chart-source').textContent = mode === 'sample' ? 'Illustrative candles' :
     chartProvider ? chartProvider + ' · ' + intervalLabel(interval) + ' candles' :
     item.pair ? 'Kraken chart' : !sampleOnly(item) ? (quote(item)?.source || 'Market feed') + ' · Session prices' : 'Sample market';
-  ctx.font = '11px monospace';
+  ctx.font = '500 12px ' + palette.font;
   ctx.textBaseline = 'middle';
 
   const lows = bars.map(row => row[3]);
@@ -592,9 +722,9 @@ function drawChart() {
   const x = (index) => left + (index + .5) * stride;
   for (let row = 0; row <= rowCount; row++) {
     const at = top + (bottom - top) * row / rowCount;
-    stroke(ctx,left,at,right,at,'#242b40');
+    stroke(ctx,left,at,right,at,palette.grid);
     if (hasData) {
-      ctx.fillStyle = '#8e9ab4';
+      ctx.fillStyle = palette.text;
       ctx.fillText(numberPrice(item,ceiling - (ceiling - floor) * row / rowCount),right + 6,at);
     }
   }
@@ -602,22 +732,22 @@ function drawChart() {
   for (let column = 0; column < labels; column++) {
     const index = Math.floor((bars.length - 1) * column / (labels - 1));
     const at = hasData ? x(index) : left + (right - left) * column / (labels - 1);
-    stroke(ctx,at,top,at,bottom,'#202638');
+    stroke(ctx,at,top,at,bottom,palette.grid);
     if (hasData) {
       const formatter = interval >= 240 && (item.pair || chartProvider || mode === 'sample') ? dateLabel : utc;
       const label = formatter.format(bars[index][0] * 1000);
-      ctx.fillStyle = '#8e9ab4';
+      ctx.fillStyle = palette.text;
       ctx.fillText(label,Math.min(right - 26,Math.max(left,at - 14)),bottom + 15);
     }
   }
   if (!hasData) return;
   if (chartStyle === 'line' || (!item.pair && !chartProvider && mode === 'live')) {
     const gradient = ctx.createLinearGradient(0,top,0,bottom);
-    gradient.addColorStop(0,'#82aeff44');
-    gradient.addColorStop(1,'#82aeff00');
+    gradient.addColorStop(0,palette.line + '44');
+    gradient.addColorStop(1,palette.line + '00');
     ctx.beginPath();
     bars.forEach((row,index) => index ? ctx.lineTo(x(index),y(row[4])) : ctx.moveTo(x(index),y(row[4])));
-    ctx.strokeStyle = '#92b5ff';
+    ctx.strokeStyle = palette.line;
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.lineTo(x(bars.length - 1),bottom);
@@ -627,7 +757,7 @@ function drawChart() {
     ctx.fill();
   } else {
     bars.forEach(([,open,high,low,close],index) => {
-      const color = close >= open ? '#4ddfba' : '#ec7790';
+      const color = close >= open ? palette.up : palette.down;
       const candleWidth = Math.min(10,Math.max(2,stride * .62));
       stroke(ctx,x(index),y(high),x(index),y(low),color);
       ctx.fillStyle = color;
@@ -637,12 +767,12 @@ function drawChart() {
   const last = bars.at(-1)[4];
   const lastY = y(last);
   ctx.setLineDash([4,4]);
-  stroke(ctx,left,lastY,right,lastY,'#91b1fb');
+  stroke(ctx,left,lastY,right,lastY,palette.text);
   ctx.setLineDash([]);
   const label = numberPrice(item,last);
-  ctx.fillStyle = '#9abaff';
+  ctx.fillStyle = palette.line;
   ctx.fillRect(right + 2,lastY - 9,ctx.measureText(label).width + 12,18);
-  ctx.fillStyle = '#130e2b';
+  ctx.fillStyle = palette.panel;
   ctx.fillText(label,right + 8,lastY+.5);
   const tooltip = $('chart-tip');
   if (chartPointer && chartPointer.x >= left && chartPointer.x < right && chartPointer.y >= top && chartPointer.y < bottom) {
@@ -650,7 +780,7 @@ function drawChart() {
     const [time,open,high,low,close] = bars[index];
     const at = x(index);
     ctx.setLineDash([3,4]);
-    stroke(ctx,at,top,at,bottom,'#8c80a8');
+    stroke(ctx,at,top,at,bottom,palette.text);
     ctx.setLineDash([]);
     tooltip.textContent = dateLabel.format(time * 1000) + ' ' + utc.format(time * 1000) + ' UTC · ' + numberPrice(item,close);
     tooltip.hidden = false;
@@ -675,6 +805,78 @@ function intervalLabel(value) {
   return value < 60 ? value + 'm' : value < 1440 ? value / 60 + 'h' : value / 1440 + 'd';
 }
 
+// The canvas uses the same colours as the page, so read them from the theme.
+function readPalette() {
+  const style = getComputedStyle(document.documentElement);
+  const read = (name) => style.getPropertyValue(name).trim();
+  palette = {up:read('--up'),down:read('--down'),grid:read('--chart-grid'),text:read('--tx-3'),line:read('--accent-tx'),panel:read('--panel'),font:read('--f-num')};
+}
+function themePreference() {
+  try { return localStorage.getItem('skynet-theme') || 'system'; }
+  catch { return 'system'; }
+}
+function applyTheme(pref) {
+  const device = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.dataset.theme = ['dark','light'].includes(pref) ? pref : device;
+  all('[data-theme-pref]').forEach(entry => stateButton(entry,entry.dataset.themePref === pref));
+  readPalette();
+  drawChart();
+}
+
+const VIEWS = ['trade','markets','portfolio','history','funds'];
+function showView(next,{push=true}={}) {
+  view = VIEWS.includes(next) ? next : 'trade';
+  $('app').dataset.view = view;
+  for (const name of VIEWS) $('view-' + name).hidden = name !== view;
+  for (const button of all('.nav [data-nav]')) {
+    if (button.dataset.nav === view) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
+  if (push && location.hash.slice(1) !== view) history.pushState(null,'','#' + view);
+  openPanel(null);
+  if (view === 'markets') renderMarkets();
+  if (view === 'trade') drawChart();
+}
+// Narrow screens: the market list and the ticket slide over the chart.
+function openPanel(name) {
+  if (name) $('view-trade').dataset.open = name;
+  else delete $('view-trade').dataset.open;
+}
+function toggleMenu(open) {
+  $('profile-menu').hidden = !open;
+  $('avatar').setAttribute('aria-expanded',String(open));
+}
+function applyPanels() {
+  const hidden = getStorage('skynet-hidden-panels',[]);
+  for (const button of all('[data-toggle-panel]')) {
+    const off = hidden.includes(button.dataset.togglePanel);
+    stateButton(button,!off);
+    $('view-trade').classList.toggle('no-' + button.dataset.togglePanel,off);
+  }
+}
+function togglePanel(name) {
+  const hidden = getStorage('skynet-hidden-panels',[]);
+  saveStorage('skynet-hidden-panels',hidden.includes(name) ? hidden.filter(entry => entry !== name) : [...hidden,name]);
+  applyPanels();
+}
+function setSide(value) {
+  side = value;
+  useMax = false;
+  all('[data-side]').forEach(entry => stateButton(entry,entry.dataset.side === side));
+  message(side === 'sell' ? 'Sell from your open position.' : 'Orders fill at live market prices.');
+  renderOrder();
+}
+function toggleStar(id) {
+  if (starred.has(id)) starred.delete(id);
+  else starred.add(id);
+  saveStorage((scope ? 'skynet-paper.v1.' + scope : 'skynet-paper.v1.guest') + '.stars',[...starred]);
+  renderMarket();
+  renderWatch();
+}
+function renderClock() {
+  for (const target of all('[data-clock]')) setText(target,utc.format(Date.now()) + ' UTC');
+}
+
 function chooseMarket(id) {
   if (id === marketId) return;
   marketId = id;
@@ -686,55 +888,126 @@ function chooseMarket(id) {
   loadChart();
 }
 
-async function placeTrade(event) {
+// Every order is reviewed in a popup before it is sent. The draft is fixed
+// when the popup opens; only the price it shows keeps moving.
+function openReview(draft,{closing=false}={}) {
+  review = {draft,closing};
+  const item = instruments.find(entry => entry.id === draft.id);
+  $('review-title').textContent = closing ? 'Close position' : 'Review ' + draft.side + ' order';
+  $('review-intro').textContent = item.symbol + ' · ' + orderTypes[draft.type] + ' order';
+  $('review-error').textContent = '';
+  $('review-confirm').className = 'btn ' + draft.side;
+  renderReview();
+  $('review-dialog').showModal();
+  $('review-confirm').focus();
+}
+function closeReview() {
+  if (submitting) return;
+  review = null;
+  $('review-dialog').close();
+}
+function renderReview() {
+  if (!review) return;
+  const {draft,closing} = review;
+  const item = instruments.find(entry => entry.id === draft.id);
+  const value = quote(item);
+  const market = draft.type === 'market';
+  const basis = market ? value?.price : draft.trigger;
+  const whole = draft.max && draft.side === 'sell';
+  const units = whole ? availableUnits(account,draft.id) : basis > 0 ? draft.amount / 100 / basis : null;
+  const worth = whole ? basis > 0 ? Math.round(units * basis * 100) : null : draft.amount;
+  const position = account.positions[draft.id];
+  const profit = closing && worth != null && position ? worth - Math.round(position.cost * units / position.units) : null;
+  const rows = [
+    ['Instrument',item.symbol + ' · ' + item.name],
+    ['Side',sideTag(draft.side)],
+    ['Order type',orderTypes[draft.type]],
+    !market && [draft.type === 'limit' ? 'Limit price' : 'Stop price',numberPrice(item,draft.trigger)],
+    !market && ['Time in force',draft.tif === 'day' ? 'End of day (UTC)' : 'Good till cancelled'],
+    [market ? 'Price' : 'Current price',quoteLabel(item,value)],
+    [market ? 'Estimated quantity' : 'Quantity',units == null ? '—' : qty.format(units) + ' ' + item.id],
+    [draft.side === 'buy' ? 'Total cost' : 'Estimated proceeds',worth == null ? '—' : dollars(worth)],
+    closing && ['Estimated P&L','<span class="' + tone(profit) + '">' + signedDollars(profit) + '</span>'],
+    draft.side === 'buy' && ['Available cash after',dollars(availableCash(account) - draft.amount)],
+  ].filter(Boolean);
+  updateMarkup($('review-rows'),rows.map(([label,text]) => '<div><dt>' + label + '</dt><dd>' + text + '</dd></div>').join(''));
+  $('review-confirm').disabled = submitting || (market && !canFill(value));
+  $('review-confirm').classList.toggle('busy',submitting);
+  $('review-cancel').disabled = $('review-close').disabled = submitting;
+  $('review-confirm').textContent = submitting ? (closing ? 'Closing position…' : 'Placing order…') : closing ? 'Close position' : 'Confirm ' + draft.side;
+}
+async function confirmReview() {
+  if (!review || submitting) return;
+  $('review-error').textContent = '';
+  const {draft,closing} = review;
+  const error = closing ? await closePosition(draft.id) : await sendTrade(draft);
+  if (error) {
+    $('review-error').textContent = 'Order not placed. ' + error;
+    renderReview();
+  } else closeReview();
+}
+
+function placeTrade(event) {
   event.preventDefault();
   if (submitting) return;
   if (!$('trade-form').reportValidity()) return;
   const item = selected();
   if (mode === 'live' && sampleOnly(item)) return;
   const draft = {id:item.id,side,type:orderType,trigger:priceInput(),tif:$('time-in-force').value,max:useMax,amount:cashAmount()};
+  openReview(draft);
+}
+
+// Returns an error message, or null once the order is placed.
+async function sendTrade(draft) {
+  const item = instruments.find(entry => entry.id === draft.id);
+  let failure = null;
   submitting = true;
   renderOrder();
-  const controls = [$('amount'),$('trigger'),$('time-in-force'),...all('[data-amount],[data-side],[data-order-type]')];
+  renderReview();
+  const controls = [$('amount'),$('trigger'),$('time-in-force'),...all('[data-amount],[data-side],[data-order-type],[data-step]')];
   controls.forEach(control => control.disabled = true);
   try {
-    if (mode === 'live') await updateQuotes();
+    await new Promise(resolve => setTimeout(resolve,PROCESSING_MS));
+    if (!priceIsFresh(item)) await updateQuotes();
     const fill = quote(item);
     const order = await changeAccount(current => placeOrder(current,draft,fill));
-    if (order.status === 'Filled') {
-      message((order.side === 'buy' ? 'Bought ' : 'Sold ') + dollars(order.amount) + ' of ' + item.symbol + ' · Filled','up');
-    } else {
-      message(orderTypes[order.type] + ' ' + order.side + ' placed for ' + item.symbol + '.','up');
-    }
+    message(orderHint());
+    notifyOrder(order);
     useMax = false;
+    openPanel(null);
   } catch (error) {
-    message(error.message,'down');
+    failure = error.message;
+    message(failure,'down');
   } finally {
     submitting = false;
     controls.forEach(control => control.disabled = false);
     renderPrices();
   }
+  return failure;
 }
 
-// Exit an entire open position at market in one click, so it leaves open
+// Exit an entire open position at market in one step, so it leaves open
 // positions and moves to trade history (fully closed, no dust left behind).
 async function closePosition(id) {
-  if (submitting) return;
   const item = instruments.find(entry => entry.id === id);
-  if (!item || availableUnits(account,id) <= 0) return;
+  let failure = null;
   submitting = true;
+  renderReview();
   try {
-    if (mode === 'live') await updateQuotes();
+    await new Promise(resolve => setTimeout(resolve,PROCESSING_MS));
+    if (!priceIsFresh(item)) await updateQuotes();
     const fill = quote(item);
     if (!canFill(fill)) throw new Error('A live price is needed to close ' + item.symbol + '.');
     const order = await changeAccount(current => placeOrder(current,{id,side:'sell',type:'market',max:true,amount:0,trigger:0,tif:'gtc'},fill));
-    message('Closed your ' + item.symbol + ' position · ' + dollars(order.amount) + ' returned to cash','up');
+    notify('up',item.symbol + ' position closed',qty.format(order.units) + ' ' + item.id + ' at ' + numberPrice(item,order.fillPrice) + ' · ' + dollars(order.amount) + ' returned to cash');
   } catch (error) {
-    message(error.message,'down');
+    failure = error.message;
+    message(failure,'down');
   } finally {
     submitting = false;
     renderPrices();
   }
+  return failure;
 }
 
 function fundMessage(text,tone='') {
@@ -795,10 +1068,8 @@ async function submitFunding(event) {
   $('fund-submit').disabled = true;
   try {
     const movement = await changeAccount(current => moveFunds(current,fundingDraft));
-    $('funding-balance').textContent = 'Available cash · ' + dollars(availableCash(account));
-    $('fund-back').hidden = true;
-    $('fund-submit').textContent = 'Completed';
-    fundMessage((movement.direction === 'deposit' ? 'Deposit' : 'Withdrawal') + ' completed · ' + movement.reference,'up');
+    $('funding-dialog').close();
+    notify('up',(movement.direction === 'deposit' ? 'Deposit' : 'Withdrawal') + ' completed',dollars(movement.amount) + ' · ' + movement.method + ' · ' + movement.reference);
     renderPrices();
   } catch (error) {
     resetFundingReview();
@@ -808,19 +1079,176 @@ async function submitFunding(event) {
   }
 }
 
+// MetaMask, through the provider it adds to the page. Read-only: Skynet asks
+// for the address, network and balance, never for a signature or a payment.
+const wallet = {provider:null,address:null,linked:null,chain:null,balance:null,busy:false,read:0};
+const chains = {
+  '0x1':['Ethereum','ETH'],'0x38':['BNB Chain','BNB'],'0x89':['Polygon','POL'],'0xa':['Optimism','ETH'],
+  '0xa4b1':['Arbitrum One','ETH'],'0x2105':['Base','ETH'],'0xa86a':['Avalanche','AVAX'],'0xe708':['Linea','ETH'],
+  '0xaa36a7':['Sepolia testnet','ETH'],
+};
+const walletKey = () => 'skynet-paper.v1.' + scope + '.wallet';
+const shortAddress = address => address.slice(0,6) + '…' + address.slice(-4);
+function coinAmount(wei) {
+  const digits = BigInt(wei).toString().padStart(19,'0');
+  const fraction = digits.slice(-18);
+  const shown = fraction.slice(0,6).replace(/0+$/,'');
+  if (!shown && BigInt(wei) > 0n && /^0+$/.test(digits.slice(0,-18))) return '<0.000001';
+  return digits.slice(0,-18).replace(/\B(?=(\d{3})+$)/g,',') + (shown ? '.' + shown : '');
+}
+function useProvider(provider) {
+  if (wallet.provider || !provider) return;
+  wallet.provider = provider;
+  walletMessage('');
+  provider.on?.('accountsChanged',accounts => {
+    if (!authed) {
+      wallet.linked = accounts[0] || null;
+      renderWallet();
+      return;
+    }
+    if (!wallet.address) return;
+    if (accounts[0]) {
+      setWallet(accounts[0]);
+      notify('info','Wallet account changed',shortAddress(accounts[0]));
+    } else {
+      setWallet(null);
+      notify('info','Wallet disconnected','MetaMask is no longer sharing an account.');
+    }
+  });
+  provider.on?.('chainChanged',() => {if (wallet.address) readWallet();});
+  renderWallet();
+  // eth_accounts never opens MetaMask. On the login card it shows a wallet that
+  // is already linked; after signing in it reconnects quietly.
+  if (!authed) {
+    provider.request({method:'eth_accounts'}).then(accounts => {
+      wallet.linked = accounts[0] || null;
+      renderWallet();
+    }).catch(() => {});
+    return;
+  }
+  if (getStorage(walletKey(),false)) provider.request({method:'eth_accounts'}).then(accounts => {
+    if (accounts[0] && !wallet.address) setWallet(accounts[0]);
+  }).catch(() => {});
+}
+function findWallet() {
+  // Several wallets can be installed: take the one that announces itself as MetaMask.
+  window.addEventListener('eip6963:announceProvider',event => {
+    if (/^io\.metamask(\.|$)/.test(event.detail?.info?.rdns)) useProvider(event.detail.provider);
+  });
+  window.dispatchEvent(new Event('eip6963:requestProvider'));
+  // MetaMask's phone browser and older versions only set window.ethereum.
+  setTimeout(() => {if (window.ethereum?.isMetaMask) useProvider(window.ethereum);},400);
+  renderWallet();
+}
+function setWallet(address) {
+  wallet.address = address;
+  wallet.chain = wallet.balance = null;
+  saveStorage(walletKey(),Boolean(address));
+  renderWallet();
+  if (address) readWallet();
+}
+async function readWallet() {
+  const read = ++wallet.read;
+  const address = wallet.address;
+  let chain = null;
+  let balance = null;
+  try {
+    chain = await wallet.provider.request({method:'eth_chainId'});
+    balance = await wallet.provider.request({method:'eth_getBalance',params:[address,'latest']});
+  } catch { /* The card says the balance is unavailable. */ }
+  if (read !== wallet.read || address !== wallet.address) return;
+  wallet.chain = chain;
+  wallet.balance = balance ?? 'unavailable';
+  renderWallet();
+}
+async function connectWallet() {
+  if (wallet.busy) return;
+  if (!wallet.provider || wallet.address) {
+    showView('funds');
+    $('wallet-card').scrollIntoView({block:'nearest'});
+    if (!wallet.provider) notify('info','MetaMask not found','Install MetaMask in this browser, then reload the page.');
+    return;
+  }
+  wallet.busy = true;
+  renderWallet();
+  try {
+    const [address] = await wallet.provider.request({method:'eth_requestAccounts'});
+    if (!address) throw new Error('MetaMask did not share an account.');
+    setWallet(address);
+    notify('up','MetaMask connected',shortAddress(address));
+  } catch (error) {
+    if (error.code === 4001) notify('info','Connection cancelled','You declined the request in MetaMask.');
+    else if (error.code === -32002) notify('info','MetaMask is waiting','Open MetaMask to finish the request.');
+    else notify('down','MetaMask not connected',error.message || 'Please try again.');
+  } finally {
+    wallet.busy = false;
+    renderWallet();
+  }
+}
+// Withdraw the permission in MetaMask, where the version supports it, so the
+// next sign-in asks which account to use. Never waits long for an answer.
+async function unlinkWallet() {
+  if (!wallet.provider) return;
+  const revoke = wallet.provider.request({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]}).catch(() => {});
+  await Promise.race([revoke,new Promise(resolve => setTimeout(resolve,1500))]);
+}
+// The wallet is the account, so disconnecting it also signs out.
+async function disconnectWallet() {
+  setWallet(null);
+  await unlinkWallet();
+  await signOut();
+}
+async function disconnectLinked() {
+  $('auth-disconnect').disabled = true;
+  await unlinkWallet();
+  wallet.linked = null;
+  $('auth-disconnect').disabled = false;
+  renderWallet();
+  walletMessage('Wallet disconnected.');
+}
+function renderWallet() {
+  const {provider,address,chain,balance,busy} = wallet;
+  const [network,coin] = chains[chain] || [chain ? 'Chain ' + Number(chain) : '…',''];
+  $('wallet-button').dataset.on = String(Boolean(address));
+  $('wallet-button').disabled = busy;
+  $('wallet-label').textContent = busy ? 'Connecting…' : address ? shortAddress(address) : 'Connect wallet';
+  $('wallet-button').setAttribute('aria-label',address ? 'Wallet ' + shortAddress(address) : 'Connect wallet');
+  $('wallet-status').textContent = address ? 'Connected' : 'Not connected';
+  $('wallet-facts').hidden = !address;
+  $('wallet-address').textContent = address || '';
+  $('wallet-network').textContent = balance === 'unavailable' && !chain ? 'Unavailable' : network;
+  $('wallet-balance').textContent = balance === 'unavailable' ? 'Unavailable' : balance ? (coinAmount(balance) + ' ' + coin).trim() : '…';
+  $('wallet-note').textContent = provider ? 'View only. Skynet stays a paper account and never moves funds from your wallet.' : 'MetaMask was not found in this browser.';
+  $('wallet-connect').hidden = !provider || Boolean(address);
+  $('wallet-connect').disabled = busy;
+  $('wallet-connect').textContent = busy ? 'Waiting for MetaMask…' : 'Connect MetaMask';
+  $('wallet-copy').hidden = $('wallet-disconnect').hidden = !address;
+  $('auth-metamask').hidden = !provider;
+  if (!provider) walletMessage('MetaMask was not found in this browser.');
+  $('auth-metamask').disabled = busy;
+  $('auth-linked').hidden = !wallet.linked || busy;
+  $('auth-linked-address').textContent = wallet.linked ? shortAddress(wallet.linked) : '';
+  if (!busy) $('auth-metamask-label').textContent = 'Continue with MetaMask';
+  const phone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  for (const link of [$('wallet-install'),$('auth-install')]) {
+    link.hidden = Boolean(provider);
+    link.textContent = phone ? 'Open in MetaMask' : 'Install MetaMask';
+    link.href = phone ? 'https://metamask.app.link/dapp/' + location.host + '/' : 'https://metamask.io/download/';
+  }
+}
+
 function applyAuthUi(name) {
   const nameEl = $('account-name');
   const avatar = $('avatar');
   nameEl.textContent = name || 'Account';
-  avatar.hidden = false;
-  avatar.textContent = (name?.[0] || 'S').toUpperCase();
-  $('account-signout').hidden = false;
+  if (/^0x/.test(name)) avatar.innerHTML = icon('wallet');
+  else avatar.textContent = (name?.[0] || 'S').toUpperCase();
 }
 
 function showGate() {
   document.documentElement.classList.remove('booting');
   document.body.classList.add('gated');
-  openAuth('login');
+  renderWallet();
 }
 
 function hideGate() {
@@ -828,58 +1256,40 @@ function hideGate() {
   document.body.classList.remove('gated');
 }
 
-const AUTH_VIEWS = {
-  login:  {title:'Welcome back', intro:'Log in to open your Skynet trading terminal.', submit:'Log in', fields:['email','password']},
-  signup: {title:'Create your account', intro:'Sign up with your email to start trading on Skynet.', submit:'Create account', fields:['email','password','confirm']},
-};
-const AUTH_FIELDS = ['email','password','confirm'];
+function walletMessage(text,tone='') {
+  $('auth-wallet-feedback').textContent = text;
+  $('auth-wallet-feedback').className = 'message ' + tone;
+}
 
-function resetReveals() {
-  for (const button of all('.reveal')) {
-    $(button.dataset.reveal).type = 'password';
-    button.textContent = 'Show';
-    button.setAttribute('aria-label', 'Show password');
-    button.classList.remove('on');
+// Sign in with MetaMask: pick an account, sign the server's message, done.
+async function walletSignIn() {
+  if (wallet.busy) return;
+  const {provider} = wallet;
+  const step = label => {$('auth-metamask-label').textContent = label;};
+  wallet.busy = true;
+  renderWallet();
+  walletMessage('Continue in the MetaMask window.');
+  try {
+    step('Connecting…');
+    const [address] = await provider.request({method:'eth_requestAccounts'});
+    if (!address) throw new Error('MetaMask did not share an account.');
+    wallet.linked = address;
+    const chain = Number(await provider.request({method:'eth_chainId'}));
+    const {nonce,message:text} = await postAuth('wallet-challenge',{address,chain});
+    step('Waiting for your signature…');
+    const hex = '0x' + Array.from(new TextEncoder().encode(text),byte => byte.toString(16).padStart(2,'0')).join('');
+    const signature = await provider.request({method:'personal_sign',params:[hex,address]});
+    step('Signing in…');
+    await postAuth('wallet',{nonce,signature});
+    try { sessionStorage.setItem('skynet-wallet-login','1'); } catch {}
+    location.reload();
+  } catch (error) {
+    wallet.busy = false;
+    renderWallet();
+    if (error.code === 4001) walletMessage('You declined the request in MetaMask.');
+    else if (error.code === -32002) walletMessage('Open MetaMask to finish the earlier request.');
+    else walletMessage(error.message || 'MetaMask could not sign you in. Please try again.','down');
   }
-}
-
-function renderAuth() {
-  const view = AUTH_VIEWS[authView];
-  $('auth-title').textContent = view.title;
-  $('auth-intro').textContent = view.intro;
-  $('auth-submit').textContent = view.submit;
-  $('auth-submit').disabled = false;
-  for (const field of AUTH_FIELDS) {
-    document.querySelector('.auth-field[data-field="' + field + '"]').hidden = !view.fields.includes(field);
-  }
-  const isLogin = authView === 'login';
-  $('auth-switch-text').textContent = isLogin ? 'New to Skynet?' : 'Already have an account?';
-  $('auth-switch').textContent = isLogin ? 'Create one' : 'Log in';
-  $('auth-feedback').textContent = '';
-  $('auth-feedback').className = 'message';
-  resetReveals();
-}
-
-function focusAuth() {
-  $('auth-' + AUTH_VIEWS[authView].fields[0]).focus();
-}
-
-function toView(view) {
-  authView = view;
-  renderAuth();
-  focusAuth();
-}
-
-function openAuth(choice) {
-  authView = AUTH_VIEWS[choice] ? choice : 'login';
-  for (const field of AUTH_FIELDS) $('auth-' + field).value = '';
-  renderAuth();
-  focusAuth();
-}
-
-function authError(message) {
-  $('auth-feedback').textContent = message;
-  $('auth-feedback').className = 'message down';
 }
 
 async function postAuth(path, data) {
@@ -891,35 +1301,6 @@ async function postAuth(path, data) {
   return result;
 }
 
-async function submitAuth(event) {
-  event.preventDefault();
-  const email = $('auth-email').value.trim();
-  const password = $('auth-password').value;
-  const confirm = $('auth-confirm').value;
-  $('auth-submit').disabled = true;
-  try {
-    if (authView === 'login') {
-      await postAuth('login', {email, password});
-    } else {
-      if (password !== confirm) throw new Error('Passwords do not match.');
-      await postAuth('signup', {email, password, confirm});
-    }
-    location.reload();
-  } catch (error) {
-    authError(error.message);
-    $('auth-submit').disabled = false;
-  }
-}
-
-function toggleReveal(button) {
-  const input = $(button.dataset.reveal);
-  const show = input.type === 'password';
-  input.type = show ? 'text' : 'password';
-  button.textContent = show ? 'Hide' : 'Show';
-  button.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-  button.classList.toggle('on', show);
-}
-
 async function signOut() {
   if (signoutUrl) { window.top.location.href = signoutUrl; return; }
   try { await fetch('/api/auth/logout', {method:'POST'}); } catch {}
@@ -928,9 +1309,34 @@ async function signOut() {
 
 function wire() {
   document.addEventListener('click',event => {
+    if (!event.target.closest('.menu-anchor')) toggleMenu(false);
     const button = event.target.closest('button');
     if (!button || !ready) return;
-    if (button.dataset.market && !submitting) chooseMarket(button.dataset.market);
+    if (button.dataset.market && !submitting) {
+      chooseMarket(button.dataset.market);
+      showView('trade');
+    }
+    if (button.dataset.star) toggleStar(button.dataset.star);
+    if (button.dataset.panel) openPanel(button.dataset.panel === 'close' ? null : button.dataset.panel);
+    if (button.dataset.togglePanel) togglePanel(button.dataset.togglePanel);
+    if (button.dataset.themePref) {
+      try { localStorage.setItem('skynet-theme',button.dataset.themePref); } catch {}
+      applyTheme(button.dataset.themePref);
+    }
+    if (button.dataset.ticket && !submitting) {
+      setSide(button.dataset.ticket);
+      openPanel('ticket');
+    }
+    if (button.dataset.step) {
+      useMax = false;
+      $('amount').value = Math.max(0,(Number($('amount').value) || 0) + Number(button.dataset.step)).toFixed(2).replace(/\.00$/,'');
+      renderOrder();
+    }
+    if (button.dataset.marketsCategory) {
+      marketsCategory = button.dataset.marketsCategory;
+      all('[data-markets-category]').forEach(entry => stateButton(entry,entry === button));
+      renderMarkets();
+    }
     if (button.dataset.category) {
       category = button.dataset.category;
       all('[data-category]').forEach(entry => stateButton(entry,entry === button));
@@ -946,69 +1352,81 @@ function wire() {
       all('[data-order-type]').forEach(entry => stateButton(entry,entry === button));
       const value = quote(selected());
       if (orderType !== 'market' && !$('trigger').value && value) $('trigger').value = value.price.toFixed(selected().digits);
-      message(orderType === 'market' ? 'Orders fill at live market prices.' : 'Fills when the reference price reaches your condition.');
+      message(orderHint());
       renderOrder();
     }
-    if (button.dataset.orders) {
-      ordersView = button.dataset.orders;
-      all('[data-orders]').forEach(entry => stateButton(entry,entry === button));
-      renderOrders();
+    if (button.dataset.dock) {
+      dockView = button.dataset.dock;
+      all('[data-dock]').forEach(entry => stateButton(entry,entry === button));
+      renderPortfolio(); renderOrders(); renderFunds();
+    }
+    if (button.dataset.history) {
+      historyView = button.dataset.history;
+      all('[data-history]').forEach(entry => stateButton(entry,entry === button));
+      renderHistory();
     }
     if (button.dataset.cancel) {
-      changeAccount(current => cancelOrder(current,button.dataset.cancel)).then(renderPrices).catch(error => message(error.message,'down'));
+      const reference = button.dataset.cancel;
+      changeAccount(current => cancelOrder(current,reference)).then(() => {
+        renderPrices();
+        notifyOrder(account.orders.find(order => order.reference === reference));
+      }).catch(error => notify('down','Order not cancelled',error.message));
     }
-    if (button.dataset.close) closePosition(button.dataset.close);
+    if (button.dataset.close && !submitting) {
+      const id = button.dataset.close;
+      if (availableUnits(account,id) > 0) openReview({id,side:'sell',type:'market',max:true,amount:0},{closing:true});
+      else notify('down','Position not closed','An open sell order is holding it. Cancel that order first.');
+    }
     if (button.dataset.fund) openFunding(button.dataset.fund);
     if (button.dataset.fundSize) {
       const raw = button.dataset.fundSize;
       $('funding-amount').value = raw === 'max' ? (Math.min(availableCash(account),100000000) / 100).toFixed(2) : raw;
     }
-    if (button.dataset.side) {
-      side = button.dataset.side;
-      useMax = false;
-      all('[data-side]').forEach(entry => stateButton(entry,entry === button));
-      message(side === 'sell' ? 'Sell from your open position.' : 'Orders fill at live market prices.');
-      renderOrder();
-    }
+    if (button.dataset.side) setSide(button.dataset.side);
     if (button.dataset.amount) {
       useMax = button.dataset.amount === 'max';
       if (!useMax) $('amount').value = button.dataset.amount;
       renderOrder();
     }
-    if (button.dataset.portfolio) {
-      portfolioView = button.dataset.portfolio;
-      all('[data-portfolio]').forEach(entry => stateButton(entry,entry === button));
-      renderPortfolio();
-    }
-    if (button.dataset.nav) {
-      all('[data-nav]').forEach(entry => entry.classList.toggle('active',entry === button));
-      if (button.dataset.nav === 'markets') window.scrollTo({top:0,behavior:'smooth'});
-      else $(button.dataset.nav).scrollIntoView({behavior:'smooth'});
-    }
+    if (button.dataset.nav) showView(button.dataset.nav);
   });
-  $('auth-switch').addEventListener('click',() => toView(authView === 'login' ? 'signup' : 'login'));
-  all('.reveal').forEach(button => button.addEventListener('click',() => toggleReveal(button)));
-  $('auth-form').addEventListener('submit',submitAuth);
-  $('account-signout').addEventListener('click',signOut);
+  $('avatar').addEventListener('click',() => toggleMenu($('profile-menu').hidden));
+  document.addEventListener('keydown',event => {
+    if (event.key !== 'Escape') return;
+    toggleMenu(false);
+    openPanel(null);
+  });
+  window.addEventListener('popstate',() => showView(location.hash.slice(1),{push:false}));
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change',() => applyTheme(themePreference()));
+  $('markets-search').addEventListener('input',renderMarkets);
+  $('auth-metamask').addEventListener('click',walletSignIn);
+  $('auth-disconnect').addEventListener('click',disconnectLinked);
+  $('account-signout').addEventListener('click',disconnectWallet);
+  $('wallet-button').addEventListener('click',connectWallet);
+  $('wallet-connect').addEventListener('click',connectWallet);
+  $('wallet-disconnect').addEventListener('click',disconnectWallet);
+  $('wallet-copy').addEventListener('click',() => {
+    navigator.clipboard.writeText(wallet.address).then(() => notify('up','Address copied',shortAddress(wallet.address)),() => notify('down','Address not copied','Your browser blocked the clipboard.'));
+  });
   $('search').addEventListener('input',renderWatch);
   $('amount').addEventListener('input',() => {useMax = false; renderOrder();});
   $('trigger').addEventListener('input',renderOrder);
   $('trade-form').addEventListener('submit',placeTrade);
+  $('review-confirm').addEventListener('click',confirmReview);
+  $('review-cancel').addEventListener('click',closeReview);
+  $('review-close').addEventListener('click',closeReview);
+  $('review-dialog').addEventListener('cancel',event => {
+    event.preventDefault();
+    closeReview();
+  });
   $('funding-form').addEventListener('submit',submitFunding);
   $('fund-close').addEventListener('click',() => {if (!fundingSubmitting) $('funding-dialog').close();});
   $('fund-back').addEventListener('click',resetFundingReview);
   $('funding-dialog').addEventListener('cancel',event => {if (fundingSubmitting) event.preventDefault();});
-  $('star-symbol').addEventListener('click',() => {
-    if (starred.has(marketId)) starred.delete(marketId);
-    else starred.add(marketId);
-    saveStorage((scope ? 'skynet-paper.v1.' + scope : 'skynet-paper.v1.guest') + '.stars',[...starred]);
-    renderMarket();
-    renderWatch();
-  });
+  $('star-symbol').addEventListener('click',() => toggleStar(marketId));
   $('only-starred').addEventListener('click',event => {
     starredOnly = !starredOnly;
     stateButton(event.currentTarget,starredOnly);
-    event.currentTarget.textContent = starredOnly ? '★' : '☆';
     renderWatch();
   });
   $('chart-type').addEventListener('click',event => {
@@ -1045,7 +1463,15 @@ async function start() {
     customHistoryEnabled = bootstrap.customHistory;
     mode = bootstrap.defaultMode ?? 'live';
     wire();
+    applyTheme(themePreference());
     ready = true;
+    let walletLogin = false;
+    try {
+      walletLogin = authed && sessionStorage.getItem('skynet-wallet-login') === '1';
+      sessionStorage.removeItem('skynet-wallet-login');
+    } catch {}
+    if (walletLogin) saveStorage(walletKey(),true);
+    findWallet();
     if (!authed) {
       showGate();
       return;
@@ -1053,6 +1479,11 @@ async function start() {
     hideGate();
     $('instrument-count').textContent = String(instruments.length);
     applyAuthUi(bootstrap.name);
+    if (walletLogin) notify('up','Signed in with MetaMask',bootstrap.name);
+    applyPanels();
+    showView(location.hash.slice(1),{push:false});
+    renderClock();
+    setInterval(renderClock,5000);
     const starsKey = scope ? 'skynet-paper.v1.' + scope + '.stars' : 'skynet-paper.v1.guest.stars';
     starred = new Set(getStorage(starsKey,['BTC','EUR','XAU']));
     account = getStorage(accountKey(),freshAccount());
@@ -1076,7 +1507,7 @@ async function start() {
     });
   } catch (error) {
     showGate();
-    authError(error.message || 'Unable to load. Please try again.');
+    walletMessage(error.message || 'Unable to load. Please try again.','down');
   }
 }
 start();

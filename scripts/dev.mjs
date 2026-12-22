@@ -2,7 +2,7 @@ import {existsSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {loadEnvFile} from 'node:process';
 import worker from '../dist/server/index.js';
-import {login, logout, resolveSession, signup} from './auth-store.mjs';
+import {logout, resolveSession, walletChallenge, walletLogin} from './auth-store.mjs';
 
 const envPath = new URL('../.env', import.meta.url);
 if (existsSync(envPath)) loadEnvFile(envPath);
@@ -50,14 +50,13 @@ async function handleAuth(incoming, outgoing, pathname) {
   let body = {};
   try { body = JSON.parse(await readBody(incoming) || '{}'); }
   catch { return json(400, {error:'Invalid request body.'}); }
-  const session = (user, token) => json(200, {name:user.name, email:user.email}, {'Set-Cookie':sessionCookie(token)});
+  const session = (user, token) => json(200, {name:user.name}, {'Set-Cookie':sessionCookie(token)});
   try {
-    if (pathname === '/api/auth/signup') {
-      const {token, user} = await signup(body.email, body.password, body.confirm);
-      return session(user, token);
+    if (pathname === '/api/auth/wallet-challenge') {
+      return json(200, await walletChallenge(body.address, body.chain, new URL('http://' + incoming.headers.host)));
     }
-    if (pathname === '/api/auth/login') {
-      const {token, user} = await login(body.email, body.password);
+    if (pathname === '/api/auth/wallet') {
+      const {token, user} = await walletLogin(body.nonce, body.signature);
       return session(user, token);
     }
     if (pathname === '/api/auth/logout') {
