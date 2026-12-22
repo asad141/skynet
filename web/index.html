@@ -48,14 +48,13 @@ document.documentElement.classList.add('booting');
       <button type="button" data-nav="funds"><svg class="icon"><use href="#i-wallet"/></svg><span>Funds</span></button>
     </nav>
     <div class="topbar-right">
-      <button type="button" class="wallet-btn" id="wallet-button"><svg class="icon"><use href="#i-wallet"/></svg><span id="wallet-label">Connect wallet</span></button>
       <div class="account-chip"><span class="tag tag-warn">Paper</span><span class="account-chip-meta"><small>Equity</small><b data-fig="equity">—</b></span></div>
       <div class="menu-anchor">
         <button type="button" class="avatar" id="avatar" aria-haspopup="true" aria-expanded="false" aria-controls="profile-menu" aria-label="Profile and settings">S</button>
         <div class="menu" id="profile-menu" hidden>
           <div class="menu-identity"><b id="account-name"></b><span>Paper trading account</span></div>
           <div class="menu-row"><span>Theme</span><div class="seg" role="group" aria-label="Theme"><button type="button" data-theme-pref="system">Device</button><button type="button" data-theme-pref="dark">Dark</button><button type="button" data-theme-pref="light">Light</button></div></div>
-          <button type="button" class="menu-item" id="account-signout"><svg class="icon"><use href="#i-logout"/></svg> Disconnect wallet</button>
+          <button type="button" class="menu-item" id="account-signout"><svg class="icon"><use href="#i-logout"/></svg> Log out</button>
         </div>
       </div>
     </div>
@@ -155,10 +154,6 @@ document.documentElement.classList.add('booting');
     <section class="view page" id="view-funds" aria-labelledby="funds-title" hidden><div class="page-inner">
       <header class="page-head"><div><h1 id="funds-title">Funds</h1><p>Simulated deposits and withdrawals.</p></div><div class="page-tools"><button type="button" class="btn" data-fund="withdrawal">Withdraw funds</button><button type="button" class="btn btn-primary" data-fund="deposit">Deposit funds</button></div></header>
       <div class="stats"><div><span>Available to withdraw</span><strong data-fig="available">—</strong></div><div><span>Deposits</span><strong data-fig="deposits">—</strong></div><div><span>Withdrawals</span><strong data-fig="withdrawals">—</strong></div></div>
-      <section class="card" id="wallet-card" aria-labelledby="wallet-title">
-        <div class="card-head"><h2 id="wallet-title">MetaMask wallet</h2><span class="tag" id="wallet-status">Not connected</span></div>
-        <div class="card-pad wallet-body"><dl class="wallet-facts" id="wallet-facts" hidden><div><dt>Address</dt><dd id="wallet-address"></dd></div><div><dt>Network</dt><dd id="wallet-network"></dd></div><div><dt>Balance</dt><dd id="wallet-balance"></dd></div></dl><p class="muted" id="wallet-note"></p><div class="wallet-actions"><button type="button" class="btn btn-primary" id="wallet-connect">Connect MetaMask</button><a class="btn btn-primary" id="wallet-install" target="_blank" rel="noopener noreferrer" hidden></a><button type="button" class="btn" id="wallet-copy" hidden>Copy address</button><button type="button" class="btn" id="wallet-disconnect" hidden>Disconnect</button></div></div>
-      </section>
       <section class="card"><div class="card-head"><h2>Transactions</h2></div><div class="table-host" id="funds-detail"></div></section>
     </div></section>
   </main>
@@ -190,12 +185,16 @@ document.documentElement.classList.add('booting');
 
 <div id="auth-gate" class="auth-gate">
   <div class="auth-card">
-    <h2 id="auth-title">Welcome to Skynet</h2>
-    <p id="auth-intro">Sign in with your wallet to open the trading terminal.</p>
-    <button type="button" class="btn btn-lg btn-primary auth-wallet" id="auth-metamask"><svg class="icon"><use href="#i-wallet"/></svg><span id="auth-metamask-label">Continue with MetaMask</span></button>
-    <a class="btn btn-lg btn-primary auth-wallet" id="auth-install" target="_blank" rel="noopener noreferrer" hidden></a>
-    <div class="auth-linked" id="auth-linked" hidden><span>Connected <b id="auth-linked-address"></b></span><button type="button" class="btn btn-sm" id="auth-disconnect">Disconnect</button></div>
-    <p id="auth-wallet-feedback" class="message" role="status"></p>
+    <div class="auth-tabs" role="group" aria-label="Account"><button type="button" data-auth-view="login" aria-pressed="true">Log in</button><button type="button" data-auth-view="signup" aria-pressed="false">Create account</button></div>
+    <h2 id="auth-title">Log in</h2>
+    <p id="auth-intro"></p>
+    <form id="auth-form">
+      <div class="field auth-field" data-field="email"><label for="auth-email">Email</label><input class="input" id="auth-email" type="email" autocomplete="email" placeholder="you@example.com"></div>
+      <div class="field auth-field" data-field="password"><label for="auth-password">Password</label><div class="password"><input class="input" id="auth-password" type="password" autocomplete="current-password" placeholder="At least 6 characters"><button type="button" class="reveal" data-reveal="auth-password" aria-label="Show password">Show</button></div></div>
+      <div class="field auth-field" data-field="confirm" hidden><label for="auth-confirm">Confirm password</label><div class="password"><input class="input" id="auth-confirm" type="password" autocomplete="new-password" placeholder="Re-enter password"><button type="button" class="reveal" data-reveal="auth-confirm" aria-label="Show password">Show</button></div></div>
+      <p id="auth-feedback" class="message" role="status"></p>
+      <button type="submit" class="btn btn-lg btn-primary" id="auth-submit">Log in</button>
+    </form>
   </div>
 </div>
 </body></html>

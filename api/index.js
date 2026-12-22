@@ -2,11 +2,11 @@
 // Vercel (non-Next.js) does not route a bracketed catch-all like api/[...path].js
 // to nested paths, so vercel.json rewrites every /api/* request here and passes
 // the original path in the __path query parameter.
-// - /api/auth/*  -> MetaMask sign-in, logout (auth-store)
+// - /api/auth/*  -> account signup/login/logout (auth-store)
 // - everything else under /api/* -> the market-data worker (bootstrap/quotes/history)
 // The static UI is served from public/ by Vercel's CDN, not here.
 import worker from '../dist/server/index.js';
-import {logout, resolveSession, walletChallenge, walletLogin} from '../scripts/auth-store.mjs';
+import {login, logout, resolveSession, signup} from '../scripts/auth-store.mjs';
 
 const secure = process.env.VERCEL ? '; Secure' : '';
 const sessionCookie = (token) => 'skynet_session=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000' + secure;
@@ -53,13 +53,13 @@ export default async function handler(req, res) {
     try { body = JSON.parse(await readBody(req) || '{}'); }
     catch { return sendJson(res, 400, {error:'Invalid request body.'}); }
     try {
-      if (pathname === '/api/auth/wallet-challenge') {
-        const origin = new URL((req.headers['x-forwarded-proto'] || 'https') + '://' + req.headers.host);
-        return sendJson(res, 200, await walletChallenge(body.address, body.chain, origin));
+      if (pathname === '/api/auth/signup') {
+        const {token, user} = await signup(body.email, body.password, body.confirm);
+        return sendJson(res, 200, {name:user.name, email:user.email}, sessionCookie(token));
       }
-      if (pathname === '/api/auth/wallet') {
-        const {token, user} = await walletLogin(body.nonce, body.signature);
-        return sendJson(res, 200, {name:user.name}, sessionCookie(token));
+      if (pathname === '/api/auth/login') {
+        const {token, user} = await login(body.email, body.password);
+        return sendJson(res, 200, {name:user.name, email:user.email}, sessionCookie(token));
       }
       if (pathname === '/api/auth/logout') {
         await logout(cookies.skynet_session);

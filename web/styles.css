@@ -125,9 +125,6 @@ input[type="number"]::-webkit-inner-spin-button { appearance: none; }
 .nav button:hover { color: var(--tx); }
 .nav button[aria-current="page"] { background: var(--select); color: var(--up); }
 .topbar-right { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-.wallet-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 18px; background: transparent; font-weight: 500; white-space: nowrap; }
-.wallet-btn:hover:enabled { background: var(--hover); border-color: var(--line-3); }
-.wallet-btn[data-on="true"] .icon { color: var(--up); }
 .account-chip { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 8px; border: 1px solid var(--line); border-radius: 18px; }
 .account-chip-meta { display: grid; line-height: 1.15; }
 .account-chip small { font-size: 10.5px; color: var(--tx-3); }
@@ -301,11 +298,6 @@ tbody tr:hover td { background: var(--hover); }
 .card h2 { font-size: 16px; }
 .card-pad { padding: 14px 16px; }
 .card-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-.wallet-body { display: grid; gap: 14px; }
-.wallet-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap: 12px 24px; }
-.wallet-facts dt { color: var(--tx-3); font-size: 11.5px; }
-.wallet-facts dd { margin-top: 2px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.wallet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .card-note { padding: 9px 14px; color: var(--tx-3); font-size: 12px; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 1px; border: 1px solid var(--line); border-radius: 14px; background: var(--line); overflow: hidden; }
 .stats div { display: grid; gap: 4px; padding: 14px 16px; background: var(--panel); }
@@ -351,12 +343,18 @@ body.gated .auth-gate { display: grid; }
 html.booting body.gated .auth-gate { display: none; }
 .auth-gate { position: fixed; inset: 0; place-content: center; justify-items: center; gap: 22px; padding: 24px 16px; overflow: auto; background: linear-gradient(to right,var(--auth-grid) 1px,transparent 1px) -1px -1px / 120px 120px, linear-gradient(to bottom,var(--auth-grid) 1px,transparent 1px) -1px -1px / 120px 120px, var(--bg); }
 .auth-card { width: min(520px,calc(100vw - 32px)); padding: clamp(24px,6vw,40px); border: 1px solid var(--line); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow); }
-.auth-wallet { margin-top: 28px; }
-.auth-card .message { margin-top: 14px; font-size: 13px; }
-.auth-linked { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 10px 10px 10px 14px; border: 1px solid var(--line-2); border-radius: 8px; color: var(--tx-2); }
-.auth-linked b { color: var(--tx); font-weight: 600; }
-.auth-card h2 { font: 600 clamp(24px,6vw,30px)/1.25 var(--f-ui); }
+.auth-tabs { display: flex; height: 50px; padding: 5px; border-radius: 25px; background: var(--bg); }
+.auth-tabs button { flex: 1; border: 0; border-radius: 20px; background: transparent; color: var(--tx-3); font-size: 14px; font-weight: 500; }
+.auth-tabs button:hover { color: var(--tx); }
+.auth-tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.auth-card h2 { margin-top: 24px; font: 600 clamp(24px,6vw,30px)/1.25 var(--f-ui); }
 #auth-intro { margin-top: 8px; color: var(--tx-3); font-size: 15px; }
+#auth-form { display: grid; gap: 16px; margin-top: 22px; }
+.auth-card .input { height: 46px; border-radius: 8px; font-size: 15px; }
+.password { position: relative; }
+.password .input { padding-right: 62px; }
+.reveal { position: absolute; right: 6px; top: 9px; height: 28px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--accent-tx); font-size: 12px; font-weight: 600; }
+.reveal:hover { background: var(--hover); }
 .auth-card .btn-lg { height: 54px; border-radius: 10px; font-size: 16px; }
 
 /* ---------- Layout switches and narrower screens ---------- */
@@ -387,8 +385,7 @@ html.booting body.gated .auth-gate { display: none; }
 }
 @media (max-width: 1023px) {
   .topbar { gap: 12px; padding: 0 14px; }
-  .brand span, .wallet-btn span { display: none; }
-  .wallet-btn { width: 36px; padding: 0; justify-content: center; }
+  .brand span { display: none; }
   .nav button { padding: 0 11px; }
   .icon-btn.only-portrait { display: inline-grid; }
   .trade { grid-template-columns: minmax(0,1fr); }

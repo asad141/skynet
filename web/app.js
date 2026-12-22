@@ -49,6 +49,7 @@ let submitting = false;
 let review = null;
 let authed = false;
 let ready = false;
+let authView = 'login';
 let signoutUrl = null;
 let account = freshAccount();
 const observations = new Map();
@@ -1079,176 +1080,17 @@ async function submitFunding(event) {
   }
 }
 
-// MetaMask, through the provider it adds to the page. Read-only: Skynet asks
-// for the address, network and balance, never for a signature or a payment.
-const wallet = {provider:null,address:null,linked:null,chain:null,balance:null,busy:false,read:0};
-const chains = {
-  '0x1':['Ethereum','ETH'],'0x38':['BNB Chain','BNB'],'0x89':['Polygon','POL'],'0xa':['Optimism','ETH'],
-  '0xa4b1':['Arbitrum One','ETH'],'0x2105':['Base','ETH'],'0xa86a':['Avalanche','AVAX'],'0xe708':['Linea','ETH'],
-  '0xaa36a7':['Sepolia testnet','ETH'],
-};
-const walletKey = () => 'skynet-paper.v1.' + scope + '.wallet';
-const shortAddress = address => address.slice(0,6) + '…' + address.slice(-4);
-function coinAmount(wei) {
-  const digits = BigInt(wei).toString().padStart(19,'0');
-  const fraction = digits.slice(-18);
-  const shown = fraction.slice(0,6).replace(/0+$/,'');
-  if (!shown && BigInt(wei) > 0n && /^0+$/.test(digits.slice(0,-18))) return '<0.000001';
-  return digits.slice(0,-18).replace(/\B(?=(\d{3})+$)/g,',') + (shown ? '.' + shown : '');
-}
-function useProvider(provider) {
-  if (wallet.provider || !provider) return;
-  wallet.provider = provider;
-  walletMessage('');
-  provider.on?.('accountsChanged',accounts => {
-    if (!authed) {
-      wallet.linked = accounts[0] || null;
-      renderWallet();
-      return;
-    }
-    if (!wallet.address) return;
-    if (accounts[0]) {
-      setWallet(accounts[0]);
-      notify('info','Wallet account changed',shortAddress(accounts[0]));
-    } else {
-      setWallet(null);
-      notify('info','Wallet disconnected','MetaMask is no longer sharing an account.');
-    }
-  });
-  provider.on?.('chainChanged',() => {if (wallet.address) readWallet();});
-  renderWallet();
-  // eth_accounts never opens MetaMask. On the login card it shows a wallet that
-  // is already linked; after signing in it reconnects quietly.
-  if (!authed) {
-    provider.request({method:'eth_accounts'}).then(accounts => {
-      wallet.linked = accounts[0] || null;
-      renderWallet();
-    }).catch(() => {});
-    return;
-  }
-  if (getStorage(walletKey(),false)) provider.request({method:'eth_accounts'}).then(accounts => {
-    if (accounts[0] && !wallet.address) setWallet(accounts[0]);
-  }).catch(() => {});
-}
-function findWallet() {
-  // Several wallets can be installed: take the one that announces itself as MetaMask.
-  window.addEventListener('eip6963:announceProvider',event => {
-    if (/^io\.metamask(\.|$)/.test(event.detail?.info?.rdns)) useProvider(event.detail.provider);
-  });
-  window.dispatchEvent(new Event('eip6963:requestProvider'));
-  // MetaMask's phone browser and older versions only set window.ethereum.
-  setTimeout(() => {if (window.ethereum?.isMetaMask) useProvider(window.ethereum);},400);
-  renderWallet();
-}
-function setWallet(address) {
-  wallet.address = address;
-  wallet.chain = wallet.balance = null;
-  saveStorage(walletKey(),Boolean(address));
-  renderWallet();
-  if (address) readWallet();
-}
-async function readWallet() {
-  const read = ++wallet.read;
-  const address = wallet.address;
-  let chain = null;
-  let balance = null;
-  try {
-    chain = await wallet.provider.request({method:'eth_chainId'});
-    balance = await wallet.provider.request({method:'eth_getBalance',params:[address,'latest']});
-  } catch { /* The card says the balance is unavailable. */ }
-  if (read !== wallet.read || address !== wallet.address) return;
-  wallet.chain = chain;
-  wallet.balance = balance ?? 'unavailable';
-  renderWallet();
-}
-async function connectWallet() {
-  if (wallet.busy) return;
-  if (!wallet.provider || wallet.address) {
-    showView('funds');
-    $('wallet-card').scrollIntoView({block:'nearest'});
-    if (!wallet.provider) notify('info','MetaMask not found','Install MetaMask in this browser, then reload the page.');
-    return;
-  }
-  wallet.busy = true;
-  renderWallet();
-  try {
-    const [address] = await wallet.provider.request({method:'eth_requestAccounts'});
-    if (!address) throw new Error('MetaMask did not share an account.');
-    setWallet(address);
-    notify('up','MetaMask connected',shortAddress(address));
-  } catch (error) {
-    if (error.code === 4001) notify('info','Connection cancelled','You declined the request in MetaMask.');
-    else if (error.code === -32002) notify('info','MetaMask is waiting','Open MetaMask to finish the request.');
-    else notify('down','MetaMask not connected',error.message || 'Please try again.');
-  } finally {
-    wallet.busy = false;
-    renderWallet();
-  }
-}
-// Withdraw the permission in MetaMask, where the version supports it, so the
-// next sign-in asks which account to use. Never waits long for an answer.
-async function unlinkWallet() {
-  if (!wallet.provider) return;
-  const revoke = wallet.provider.request({method:'wallet_revokePermissions',params:[{eth_accounts:{}}]}).catch(() => {});
-  await Promise.race([revoke,new Promise(resolve => setTimeout(resolve,1500))]);
-}
-// The wallet is the account, so disconnecting it also signs out.
-async function disconnectWallet() {
-  setWallet(null);
-  await unlinkWallet();
-  await signOut();
-}
-async function disconnectLinked() {
-  $('auth-disconnect').disabled = true;
-  await unlinkWallet();
-  wallet.linked = null;
-  $('auth-disconnect').disabled = false;
-  renderWallet();
-  walletMessage('Wallet disconnected.');
-}
-function renderWallet() {
-  const {provider,address,chain,balance,busy} = wallet;
-  const [network,coin] = chains[chain] || [chain ? 'Chain ' + Number(chain) : '…',''];
-  $('wallet-button').dataset.on = String(Boolean(address));
-  $('wallet-button').disabled = busy;
-  $('wallet-label').textContent = busy ? 'Connecting…' : address ? shortAddress(address) : 'Connect wallet';
-  $('wallet-button').setAttribute('aria-label',address ? 'Wallet ' + shortAddress(address) : 'Connect wallet');
-  $('wallet-status').textContent = address ? 'Connected' : 'Not connected';
-  $('wallet-facts').hidden = !address;
-  $('wallet-address').textContent = address || '';
-  $('wallet-network').textContent = balance === 'unavailable' && !chain ? 'Unavailable' : network;
-  $('wallet-balance').textContent = balance === 'unavailable' ? 'Unavailable' : balance ? (coinAmount(balance) + ' ' + coin).trim() : '…';
-  $('wallet-note').textContent = provider ? 'View only. Skynet stays a paper account and never moves funds from your wallet.' : 'MetaMask was not found in this browser.';
-  $('wallet-connect').hidden = !provider || Boolean(address);
-  $('wallet-connect').disabled = busy;
-  $('wallet-connect').textContent = busy ? 'Waiting for MetaMask…' : 'Connect MetaMask';
-  $('wallet-copy').hidden = $('wallet-disconnect').hidden = !address;
-  $('auth-metamask').hidden = !provider;
-  if (!provider) walletMessage('MetaMask was not found in this browser.');
-  $('auth-metamask').disabled = busy;
-  $('auth-linked').hidden = !wallet.linked || busy;
-  $('auth-linked-address').textContent = wallet.linked ? shortAddress(wallet.linked) : '';
-  if (!busy) $('auth-metamask-label').textContent = 'Continue with MetaMask';
-  const phone = /Android|iPhone|iPad/i.test(navigator.userAgent);
-  for (const link of [$('wallet-install'),$('auth-install')]) {
-    link.hidden = Boolean(provider);
-    link.textContent = phone ? 'Open in MetaMask' : 'Install MetaMask';
-    link.href = phone ? 'https://metamask.app.link/dapp/' + location.host + '/' : 'https://metamask.io/download/';
-  }
-}
-
 function applyAuthUi(name) {
   const nameEl = $('account-name');
   const avatar = $('avatar');
   nameEl.textContent = name || 'Account';
-  if (/^0x/.test(name)) avatar.innerHTML = icon('wallet');
-  else avatar.textContent = (name?.[0] || 'S').toUpperCase();
+  avatar.textContent = (name?.[0] || 'S').toUpperCase();
 }
 
 function showGate() {
   document.documentElement.classList.remove('booting');
   document.body.classList.add('gated');
-  renderWallet();
+  openAuth('login');
 }
 
 function hideGate() {
@@ -1256,40 +1098,57 @@ function hideGate() {
   document.body.classList.remove('gated');
 }
 
-function walletMessage(text,tone='') {
-  $('auth-wallet-feedback').textContent = text;
-  $('auth-wallet-feedback').className = 'message ' + tone;
+const AUTH_VIEWS = {
+  login:  {title:'Welcome back', intro:'Log in to open your Skynet trading terminal.', submit:'Log in', fields:['email','password']},
+  signup: {title:'Create your account', intro:'Sign up with your email to start trading on Skynet.', submit:'Create account', fields:['email','password','confirm']},
+};
+const AUTH_FIELDS = ['email','password','confirm'];
+
+function resetReveals() {
+  for (const button of all('.reveal')) {
+    $(button.dataset.reveal).type = 'password';
+    button.textContent = 'Show';
+    button.setAttribute('aria-label', 'Show password');
+    button.classList.remove('on');
+  }
 }
 
-// Sign in with MetaMask: pick an account, sign the server's message, done.
-async function walletSignIn() {
-  if (wallet.busy) return;
-  const {provider} = wallet;
-  const step = label => {$('auth-metamask-label').textContent = label;};
-  wallet.busy = true;
-  renderWallet();
-  walletMessage('Continue in the MetaMask window.');
-  try {
-    step('Connecting…');
-    const [address] = await provider.request({method:'eth_requestAccounts'});
-    if (!address) throw new Error('MetaMask did not share an account.');
-    wallet.linked = address;
-    const chain = Number(await provider.request({method:'eth_chainId'}));
-    const {nonce,message:text} = await postAuth('wallet-challenge',{address,chain});
-    step('Waiting for your signature…');
-    const hex = '0x' + Array.from(new TextEncoder().encode(text),byte => byte.toString(16).padStart(2,'0')).join('');
-    const signature = await provider.request({method:'personal_sign',params:[hex,address]});
-    step('Signing in…');
-    await postAuth('wallet',{nonce,signature});
-    try { sessionStorage.setItem('skynet-wallet-login','1'); } catch {}
-    location.reload();
-  } catch (error) {
-    wallet.busy = false;
-    renderWallet();
-    if (error.code === 4001) walletMessage('You declined the request in MetaMask.');
-    else if (error.code === -32002) walletMessage('Open MetaMask to finish the earlier request.');
-    else walletMessage(error.message || 'MetaMask could not sign you in. Please try again.','down');
+function renderAuth() {
+  const view = AUTH_VIEWS[authView];
+  $('auth-title').textContent = view.title;
+  $('auth-intro').textContent = view.intro;
+  $('auth-submit').textContent = view.submit;
+  $('auth-submit').disabled = false;
+  for (const field of AUTH_FIELDS) {
+    document.querySelector('.auth-field[data-field="' + field + '"]').hidden = !view.fields.includes(field);
   }
+  all('[data-auth-view]').forEach(entry => stateButton(entry,entry.dataset.authView === authView));
+  $('auth-password').autocomplete = authView === 'login' ? 'current-password' : 'new-password';
+  $('auth-feedback').textContent = '';
+  $('auth-feedback').className = 'message';
+  resetReveals();
+}
+
+function focusAuth() {
+  $('auth-' + AUTH_VIEWS[authView].fields[0]).focus();
+}
+
+function toView(view) {
+  authView = view;
+  renderAuth();
+  focusAuth();
+}
+
+function openAuth(choice) {
+  authView = AUTH_VIEWS[choice] ? choice : 'login';
+  for (const field of AUTH_FIELDS) $('auth-' + field).value = '';
+  renderAuth();
+  focusAuth();
+}
+
+function authError(message) {
+  $('auth-feedback').textContent = message;
+  $('auth-feedback').className = 'message down';
 }
 
 async function postAuth(path, data) {
@@ -1299,6 +1158,35 @@ async function postAuth(path, data) {
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'Something went wrong. Please try again.');
   return result;
+}
+
+async function submitAuth(event) {
+  event.preventDefault();
+  const email = $('auth-email').value.trim();
+  const password = $('auth-password').value;
+  const confirm = $('auth-confirm').value;
+  $('auth-submit').disabled = true;
+  try {
+    if (authView === 'login') {
+      await postAuth('login', {email, password});
+    } else {
+      if (password !== confirm) throw new Error('Passwords do not match.');
+      await postAuth('signup', {email, password, confirm});
+    }
+    location.reload();
+  } catch (error) {
+    authError(error.message);
+    $('auth-submit').disabled = false;
+  }
+}
+
+function toggleReveal(button) {
+  const input = $(button.dataset.reveal);
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  button.textContent = show ? 'Hide' : 'Show';
+  button.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  button.classList.toggle('on', show);
 }
 
 async function signOut() {
@@ -1399,15 +1287,10 @@ function wire() {
   window.addEventListener('popstate',() => showView(location.hash.slice(1),{push:false}));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change',() => applyTheme(themePreference()));
   $('markets-search').addEventListener('input',renderMarkets);
-  $('auth-metamask').addEventListener('click',walletSignIn);
-  $('auth-disconnect').addEventListener('click',disconnectLinked);
-  $('account-signout').addEventListener('click',disconnectWallet);
-  $('wallet-button').addEventListener('click',connectWallet);
-  $('wallet-connect').addEventListener('click',connectWallet);
-  $('wallet-disconnect').addEventListener('click',disconnectWallet);
-  $('wallet-copy').addEventListener('click',() => {
-    navigator.clipboard.writeText(wallet.address).then(() => notify('up','Address copied',shortAddress(wallet.address)),() => notify('down','Address not copied','Your browser blocked the clipboard.'));
-  });
+  all('[data-auth-view]').forEach(button => button.addEventListener('click',() => toView(button.dataset.authView)));
+  all('.reveal').forEach(button => button.addEventListener('click',() => toggleReveal(button)));
+  $('auth-form').addEventListener('submit',submitAuth);
+  $('account-signout').addEventListener('click',signOut);
   $('search').addEventListener('input',renderWatch);
   $('amount').addEventListener('input',() => {useMax = false; renderOrder();});
   $('trigger').addEventListener('input',renderOrder);
@@ -1465,13 +1348,6 @@ async function start() {
     wire();
     applyTheme(themePreference());
     ready = true;
-    let walletLogin = false;
-    try {
-      walletLogin = authed && sessionStorage.getItem('skynet-wallet-login') === '1';
-      sessionStorage.removeItem('skynet-wallet-login');
-    } catch {}
-    if (walletLogin) saveStorage(walletKey(),true);
-    findWallet();
     if (!authed) {
       showGate();
       return;
@@ -1479,7 +1355,6 @@ async function start() {
     hideGate();
     $('instrument-count').textContent = String(instruments.length);
     applyAuthUi(bootstrap.name);
-    if (walletLogin) notify('up','Signed in with MetaMask',bootstrap.name);
     applyPanels();
     showView(location.hash.slice(1),{push:false});
     renderClock();
@@ -1507,7 +1382,7 @@ async function start() {
     });
   } catch (error) {
     showGate();
-    walletMessage(error.message || 'Unable to load. Please try again.','down');
+    authError(error.message || 'Unable to load. Please try again.');
   }
 }
 start();
