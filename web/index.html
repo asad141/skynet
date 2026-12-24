@@ -141,7 +141,11 @@ document.documentElement.classList.add('booting');
     <section class="view page" id="view-portfolio" aria-labelledby="portfolio-title" hidden><div class="page-inner">
       <header class="page-head"><div><h1 id="portfolio-title">Portfolio</h1><p>Positions, performance and account value.</p></div></header>
       <div class="stats"><div><span>Equity</span><strong data-fig="equity">—</strong></div><div><span>Cash balance</span><strong data-fig="cash">—</strong></div><div><span>Available cash</span><strong data-fig="available">—</strong></div><div><span>Invested</span><strong data-fig="invested">—</strong></div><div><span>Open P&amp;L</span><strong data-fig="open-pnl">—</strong></div><div><span>Total P&amp;L</span><strong data-fig="pnl">—</strong></div></div>
-      <section class="card card-pad use"><div><h2>Invested</h2><b data-fig="invested-share">—</b></div><div class="gauge gauge-lg"><i data-gauge></i></div><p class="muted">Market value of open positions as a share of equity.</p></section>
+      <section class="card wheel-card">
+        <div class="wheel-head"><h2>Invested</h2><p class="muted">Market value of open positions as a share of equity.</p></div>
+        <div class="wheel"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="wheel-track" cx="60" cy="60" r="53"/><circle class="wheel-fill" data-wheel cx="60" cy="60" r="53" pathLength="100"/></svg><div class="wheel-value"><b data-fig="invested-share">—</b><span>of equity</span></div></div>
+        <dl class="wheel-key"><div><dt>Open positions</dt><dd data-fig="position-value">—</dd></div><div><dt>Cash balance</dt><dd data-fig="cash">—</dd></div></dl>
+      </section>
       <section class="card"><div class="card-head"><h2>Open positions</h2><span class="count" data-count="positions">0</span></div><div class="table-host" id="portfolio-detail"></div></section>
       <section class="card"><div class="card-head"><h2>Working orders</h2><span class="count" data-count="orders">0</span></div><div class="table-host" id="orders-detail"></div><p class="card-note">Conditional orders are checked while this terminal is open.</p></section>
     </div></section>

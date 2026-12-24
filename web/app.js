@@ -364,6 +364,11 @@ function renderPortfolio() {
   figure('open-pnl',signedDollars(open),tone(open));
   figure('invested-share',share == null ? '—' : share.toFixed(1) + '%');
   for (const bar of all('[data-gauge]')) bar.style.width = Math.min(100,share ?? 0) + '%';
+  for (const wheel of all('[data-wheel]')) {
+    wheel.style.strokeDasharray = Math.min(100,share ?? 0) + ' 100';
+    wheel.style.opacity = share > 0 ? 1 : 0;
+  }
+  figure('position-value',worth == null ? '—' : dollars(worth));
   for (const target of all('[data-count="positions"]')) setText(target,String(entries.length));
   const content = rows.length ? table(['Instrument','>Quantity','>Avg. entry','>Price','>Market value','>Open P&L','>'],rows.map(({item,position,value,worth}) => {
     const profit = worth == null ? null : worth - position.cost;

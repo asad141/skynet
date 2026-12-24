@@ -109,6 +109,24 @@ h1, h2 { font-family: var(--f-display); font-weight: 400; }
 .search .input { padding-left: 32px; }
 .gauge { position: relative; height: 10px; border-radius: 5px; background: var(--line-2); overflow: hidden; }
 .gauge i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 5px; background: var(--up); transition: width .4s ease; }
+.wheel-card { display: grid; justify-items: center; gap: 22px; padding: 26px 20px 24px; text-align: center; }
+.wheel-head { display: grid; gap: 4px; }
+.wheel-head h2 { font-size: 19px; }
+.wheel { position: relative; width: 196px; height: 196px; }
+.wheel svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.wheel circle { fill: none; stroke-width: 8; }
+.wheel-track { stroke: var(--line-2); }
+.wheel-fill { stroke: var(--up); stroke-linecap: round; stroke-dasharray: 0 100; transition: stroke-dasharray .4s ease; }
+.wheel-value { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 3px; }
+.wheel-value b { font: 600 38px/1 var(--f-num); font-variant-numeric: tabular-nums; }
+.wheel-value span { font-size: 12.5px; color: var(--tx-3); }
+.wheel-key { display: grid; grid-template-columns: 1fr 1fr; width: 100%; max-width: 400px; }
+.wheel-key div { display: grid; justify-items: center; gap: 4px; padding: 2px 12px; }
+.wheel-key div + div { border-left: 1px solid var(--line); }
+.wheel-key dt { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--tx-3); }
+.wheel-key dt::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line-2); }
+.wheel-key div:first-child dt::before { background: var(--up); }
+.wheel-key dd { font: 600 19px/1.2 var(--f-num); font-variant-numeric: tabular-nums; }
 input[type="number"] { appearance: textfield; }
 input[type="number"]::-webkit-inner-spin-button { appearance: none; }
 
@@ -402,6 +420,8 @@ html.booting body.gated .auth-gate { display: none; }
   .tradebar .buy { background: var(--up); color: var(--up-ink); }
 }
 @media (max-width: 640px) {
+  .wheel { width: 172px; height: 172px; }
+  .wheel-value b { font-size: 33px; }
   .app { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
   .topbar { height: 54px; }
   .toasts { inset: 62px 12px auto 12px; width: auto; }
