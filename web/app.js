@@ -1,5 +1,5 @@
 import {
-  availableCash, availableUnits, canFill, cancelOrder, freshAccount, fundingMethods,
+  availableCash, availableUnits, canFill, canTrade, cancelOrder, freshAccount, fundingMethods,
   moveFunds, orderTypes, placeOrder, settleOrders, startingCash,
 } from '/ledger.js';
 
@@ -91,7 +91,7 @@ function quote(item) {
   }
   const value = quotes[item.id];
   if (!value) return null;
-  if (value.feed === 'live' && feedError) return {...value, feed:'stale'};
+  if (feedError) return {...value, feed:value.feed === 'live' ? 'stale' : value.feed, offline:true};
   return value;
 }
 function sampleOnly(item) {
@@ -131,7 +131,7 @@ function message(value, style='') {
   target.textContent = value;
   target.className = 'message ' + style;
 }
-const orderHint = () => orderType === 'market' ? 'Orders fill at live market prices.' : 'Fills when the reference price reaches your condition.';
+const orderHint = () => orderType === 'market' ? 'Orders fill at the market price.' : 'Fills when the reference price reaches your condition.';
 
 // Toasts: tone is up (done), info (waiting or ended) or down (failed).
 const toastIcons = {up:'check',info:'clock',down:'alert'};
@@ -315,7 +315,7 @@ function renderOrder() {
     (amount > 0 ? ' · ' + dollars(amount) : '');
   button.classList.toggle('buy',side === 'buy');
   button.classList.toggle('sell',side === 'sell');
-  const priced = conditional ? basis > 0 && (mode === 'sample' || !sampleOnly(item)) : canFill(value);
+  const priced = conditional ? basis > 0 && (mode === 'sample' || !sampleOnly(item)) : canTrade(value);
   const amountNum = Number($('amount').value);
   let reason = '';
   if (conditional && !(basis > 0)) {
@@ -323,7 +323,7 @@ function renderOrder() {
   } else if (!priced) {
     reason = mode === 'live' && sampleOnly(item)
       ? item.symbol + ' is not available to trade right now.'
-      : 'Waiting for a live price for ' + item.symbol + '…';
+      : feedError ? 'Market prices are unavailable. Reconnecting…' : 'Loading the price for ' + item.symbol + '…';
   } else if (side === 'buy') {
     if (!Number.isFinite(amountNum) || amount < 1) reason = 'Enter an amount of at least $0.01.';
     else if (!Number.isSafeInteger(amount)) reason = 'Enter a smaller amount.';
@@ -336,7 +336,8 @@ function renderOrder() {
     else if (quantity > units + 1e-10) reason = 'Amount is more than your position (' + qty.format(units) + ' ' + item.id + ').';
   }
   $('trade-button').disabled = submitting || Boolean(reason);
-  $('order-reason').textContent = submitting ? '' : reason;
+  const lastQuote = !conditional && priced && !canFill(value) ? 'Fills at the last quote' + (value.time ? ', ' + utc.format(value.time) + ' UTC.' : '.') : '';
+  $('order-reason').textContent = submitting ? '' : reason || lastQuote;
   $('amount-label').textContent = side === 'buy' ? 'Amount to buy' : 'Estimated value to sell';
 }
 
@@ -366,7 +367,7 @@ function renderPortfolio() {
   for (const target of all('[data-count="positions"]')) setText(target,String(entries.length));
   const content = rows.length ? table(['Instrument','>Quantity','>Avg. entry','>Price','>Market value','>Open P&L','>'],rows.map(({item,position,value,worth}) => {
     const profit = worth == null ? null : worth - position.cost;
-    const close = canFill(value)
+    const close = canTrade(value)
       ? '<button type="button" class="table-action" data-close="' + item.id + '" aria-label="Close ' + item.symbol + ' position">Close</button>'
       : '<span class="status-text">No quote</span>';
     return [symbolLink(item),qty.format(position.units),numberPrice(item,position.cost / 100 / position.units),quoteLabel(item,value),
@@ -439,7 +440,7 @@ function renderFunds() {
   const content = rows.length ? table(['Reference','Type','Method','>Amount','Status','>Time (UTC)'],rows.slice(0,300).map(item =>
     [item.reference,item.direction === 'deposit' ? 'Deposit' : 'Withdrawal',item.method,dollars(item.amount),
       '<span class="status-text completed">' + item.status + '</span>',stamp(item.time)]
-  )) : emptyState('No transactions yet','Your simulated deposits and withdrawals appear here.');
+  )) : emptyState('No transactions yet','Your deposits and withdrawals appear here.');
   updateMarkup($('funds-detail'),content);
   if (dockView === 'funds') updateMarkup($('dock-detail'),content);
 }
@@ -864,7 +865,7 @@ function setSide(value) {
   side = value;
   useMax = false;
   all('[data-side]').forEach(entry => stateButton(entry,entry.dataset.side === side));
-  message(side === 'sell' ? 'Sell from your open position.' : 'Orders fill at live market prices.');
+  message(side === 'sell' ? 'Sell from your open position.' : 'Orders fill at the market price.');
   renderOrder();
 }
 function toggleStar(id) {
@@ -883,7 +884,7 @@ function chooseMarket(id) {
   marketId = id;
   useMax = false;
   $('trigger').value = '';
-  message('Orders fill at live market prices.');
+  message('Orders fill at the market price.');
   renderMarket();
   renderPrices();
   loadChart();
@@ -925,14 +926,14 @@ function renderReview() {
     ['Order type',orderTypes[draft.type]],
     !market && [draft.type === 'limit' ? 'Limit price' : 'Stop price',numberPrice(item,draft.trigger)],
     !market && ['Time in force',draft.tif === 'day' ? 'End of day (UTC)' : 'Good till cancelled'],
-    [market ? 'Price' : 'Current price',quoteLabel(item,value)],
+    [market ? canFill(value) ? 'Price' : 'Last quote' : 'Current price',quoteLabel(item,value)],
     [market ? 'Estimated quantity' : 'Quantity',units == null ? '—' : qty.format(units) + ' ' + item.id],
     [draft.side === 'buy' ? 'Total cost' : 'Estimated proceeds',worth == null ? '—' : dollars(worth)],
     closing && ['Estimated P&L','<span class="' + tone(profit) + '">' + signedDollars(profit) + '</span>'],
     draft.side === 'buy' && ['Available cash after',dollars(availableCash(account) - draft.amount)],
   ].filter(Boolean);
   updateMarkup($('review-rows'),rows.map(([label,text]) => '<div><dt>' + label + '</dt><dd>' + text + '</dd></div>').join(''));
-  $('review-confirm').disabled = submitting || (market && !canFill(value));
+  $('review-confirm').disabled = submitting || (market && !canTrade(value));
   $('review-confirm').classList.toggle('busy',submitting);
   $('review-cancel').disabled = $('review-close').disabled = submitting;
   $('review-confirm').textContent = submitting ? (closing ? 'Closing position…' : 'Placing order…') : closing ? 'Close position' : 'Confirm ' + draft.side;
@@ -998,7 +999,7 @@ async function closePosition(id) {
     await new Promise(resolve => setTimeout(resolve,PROCESSING_MS));
     if (!priceIsFresh(item)) await updateQuotes();
     const fill = quote(item);
-    if (!canFill(fill)) throw new Error('A live price is needed to close ' + item.symbol + '.');
+    if (!canTrade(fill)) throw new Error('A price is needed to close ' + item.symbol + '.');
     const order = await changeAccount(current => placeOrder(current,{id,side:'sell',type:'market',max:true,amount:0,trigger:0,tif:'gtc'},fill));
     notify('up',item.symbol + ' position closed',qty.format(order.units) + ' ' + item.id + ' at ' + numberPrice(item,order.fillPrice) + ' · ' + dollars(order.amount) + ' returned to cash');
   } catch (error) {
@@ -1022,7 +1023,7 @@ function openFunding(direction) {
   fundingDirection = direction;
   const deposit = direction === 'deposit';
   $('funding-title').textContent = deposit ? 'Deposit funds' : 'Withdraw funds';
-  $('funding-intro').textContent = deposit ? 'Add cash to your account.' : 'Transfer cash out of your account.';
+  $('funding-intro').textContent = (deposit ? 'Add cash to your account.' : 'Transfer cash out of your account.') + ' Demo account: no real money is moved.';
   const methods = $('funding-method');
   methods.replaceChildren(...Object.entries(fundingMethods[direction]).map(([value,label]) => new Option(label,value)));
   $('funding-amount').value = '';

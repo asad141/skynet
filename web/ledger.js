@@ -22,6 +22,11 @@ export function availableUnits(account,id) {
 export function canFill(quote) {
   return Boolean(quote && validPrice(quote.price) && ['live','sample'].includes(quote.feed));
 }
+// Market orders also fill at the last traded price when a market is delayed or
+// closed. They stay blocked when the whole feed is unreachable (offline).
+export function canTrade(quote) {
+  return canFill(quote) || Boolean(quote && !quote.offline && validPrice(quote.price) && ['stale','closed'].includes(quote.feed));
+}
 export function moveFunds(account,{direction,amount,method},time=Date.now()) {
   const label = fundingMethods[direction]?.[method];
   if (!label) throw new Error('Select a funding method.');
@@ -76,7 +81,7 @@ export function placeOrder(account,request,quote,time=Date.now()) {
   const {id,side,type,trigger,tif,max,amount} = request;
   if (!Object.hasOwn(orderTypes,type) || !['buy','sell'].includes(side)) throw new Error('Choose a valid order type and side.');
   if (type !== 'market' && !validPrice(trigger)) throw new Error('Enter a valid trigger price.');
-  if (type === 'market' && !canFill(quote)) throw new Error('A current quote is required to place a market order.');
+  if (type === 'market' && !canTrade(quote)) throw new Error('A current quote is required to place a market order.');
   const basis = type === 'market' ? quote.price : trigger;
   const isBuy = side === 'buy';
   const cash = availableCash(account);
@@ -95,7 +100,7 @@ export function placeOrder(account,request,quote,time=Date.now()) {
     expires:type !== 'market' && tif === 'day' ? Math.floor(time / 86400000 + 1) * 86400000 : null,
   };
   account.orders.unshift(order);
-  if (canFill(quote) && meetsPrice(order,quote.price)) fillOrder(account,order,quote.price,time);
+  if ((type === 'market' ? canTrade(quote) : canFill(quote)) && meetsPrice(order,quote.price)) fillOrder(account,order,quote.price,time);
   return order;
 }
 

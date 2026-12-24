@@ -48,11 +48,11 @@ document.documentElement.classList.add('booting');
       <button type="button" data-nav="funds"><svg class="icon"><use href="#i-wallet"/></svg><span>Funds</span></button>
     </nav>
     <div class="topbar-right">
-      <div class="account-chip"><span class="tag tag-warn">Paper</span><span class="account-chip-meta"><small>Equity</small><b data-fig="equity">—</b></span></div>
+      <div class="account-chip"><span class="account-chip-meta"><small>Equity</small><b data-fig="equity">—</b></span></div>
       <div class="menu-anchor">
         <button type="button" class="avatar" id="avatar" aria-haspopup="true" aria-expanded="false" aria-controls="profile-menu" aria-label="Profile and settings">S</button>
         <div class="menu" id="profile-menu" hidden>
-          <div class="menu-identity"><b id="account-name"></b><span>Paper trading account</span></div>
+          <div class="menu-identity"><b id="account-name"></b><span>Demo account</span></div>
           <div class="menu-row"><span>Theme</span><div class="seg" role="group" aria-label="Theme"><button type="button" data-theme-pref="system">Device</button><button type="button" data-theme-pref="dark">Dark</button><button type="button" data-theme-pref="light">Light</button></div></div>
           <button type="button" class="menu-item" id="account-signout"><svg class="icon"><use href="#i-logout"/></svg> Log out</button>
         </div>
@@ -102,7 +102,7 @@ document.documentElement.classList.add('booting');
       </div>
 
       <aside class="region ticket" id="ticket" aria-label="Order ticket">
-        <div class="ticket-head"><h2>Order ticket</h2><span class="grow"></span><span class="tag tag-warn">Paper</span><button type="button" class="icon-btn only-portrait" data-panel="close" aria-label="Close order ticket"><svg class="icon"><use href="#i-x"/></svg></button></div>
+        <div class="ticket-head"><h2>Order ticket</h2><span class="grow"></span><button type="button" class="icon-btn only-portrait" data-panel="close" aria-label="Close order ticket"><svg class="icon"><use href="#i-x"/></svg></button></div>
         <form id="trade-form">
           <div class="ticket-body">
             <div class="ticket-market"><strong id="ticket-symbol">BTC/USD</strong><span class="muted" id="ticket-name">Bitcoin</span></div>
@@ -119,7 +119,7 @@ document.documentElement.classList.add('booting');
             </div>
             <div class="preview"><h3>Order preview</h3><dl><div><dt>Reference price</dt><dd id="order-price">—</dd></div><div><dt>Estimated quantity</dt><dd id="order-qty">—</dd></div><div><dt id="order-available-label">Available cash</dt><dd id="order-cash">—</dd></div><div><dt>Cash after</dt><dd id="order-after">—</dd></div></dl></div>
           </div>
-          <div class="ticket-foot"><button class="btn btn-lg buy" id="trade-button" type="submit" disabled>Place buy order</button><p class="order-reason" id="order-reason" role="status"></p><p class="message" id="order-message">Orders fill at live market prices.</p></div>
+          <div class="ticket-foot"><button class="btn btn-lg buy" id="trade-button" type="submit" disabled>Place buy order</button><p class="order-reason" id="order-reason" role="status"></p><p class="message" id="order-message">Orders fill at the market price.</p></div>
         </form>
         <section class="account-panel" aria-label="Account summary">
           <div class="account-panel-head"><span class="connection" data-feed></span><span data-clock></span></div>
@@ -139,7 +139,7 @@ document.documentElement.classList.add('booting');
     </div></section>
 
     <section class="view page" id="view-portfolio" aria-labelledby="portfolio-title" hidden><div class="page-inner">
-      <header class="page-head"><div><h1 id="portfolio-title">Portfolio</h1><p>Paper trading account</p></div></header>
+      <header class="page-head"><div><h1 id="portfolio-title">Portfolio</h1><p>Positions, performance and account value.</p></div></header>
       <div class="stats"><div><span>Equity</span><strong data-fig="equity">—</strong></div><div><span>Cash balance</span><strong data-fig="cash">—</strong></div><div><span>Available cash</span><strong data-fig="available">—</strong></div><div><span>Invested</span><strong data-fig="invested">—</strong></div><div><span>Open P&amp;L</span><strong data-fig="open-pnl">—</strong></div><div><span>Total P&amp;L</span><strong data-fig="pnl">—</strong></div></div>
       <section class="card card-pad use"><div><h2>Invested</h2><b data-fig="invested-share">—</b></div><div class="gauge gauge-lg"><i data-gauge></i></div><p class="muted">Market value of open positions as a share of equity.</p></section>
       <section class="card"><div class="card-head"><h2>Open positions</h2><span class="count" data-count="positions">0</span></div><div class="table-host" id="portfolio-detail"></div></section>
@@ -152,7 +152,7 @@ document.documentElement.classList.add('booting');
     </div></section>
 
     <section class="view page" id="view-funds" aria-labelledby="funds-title" hidden><div class="page-inner">
-      <header class="page-head"><div><h1 id="funds-title">Funds</h1><p>Simulated deposits and withdrawals.</p></div><div class="page-tools"><button type="button" class="btn" data-fund="withdrawal">Withdraw funds</button><button type="button" class="btn btn-primary" data-fund="deposit">Deposit funds</button></div></header>
+      <header class="page-head"><div><h1 id="funds-title">Funds</h1><p>Deposits and withdrawals. Demo account: no real money is moved.</p></div><div class="page-tools"><button type="button" class="btn" data-fund="withdrawal">Withdraw funds</button><button type="button" class="btn btn-primary" data-fund="deposit">Deposit funds</button></div></header>
       <div class="stats"><div><span>Available to withdraw</span><strong data-fig="available">—</strong></div><div><span>Deposits</span><strong data-fig="deposits">—</strong></div><div><span>Withdrawals</span><strong data-fig="withdrawals">—</strong></div></div>
       <section class="card"><div class="card-head"><h2>Transactions</h2></div><div class="table-host" id="funds-detail"></div></section>
     </div></section>

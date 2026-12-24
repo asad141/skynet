@@ -27,7 +27,12 @@ export default {
     if (path === '/api/quotes') {
       if (sampleOnly) return json({});
       const [nativeQuotes,liveQuotes,extraQuotes] = await Promise.all([publicQuotes(), yahooQuotes(instruments), customQuotes(bridge)]);
-      return json({...nativeQuotes,...liveQuotes,...extraQuotes});
+      // A delayed Yahoo quote must not replace a live one from another source.
+      const merged = {...nativeQuotes};
+      for (const [id,value] of Object.entries(liveQuotes)) {
+        if (value.feed === 'live' || merged[id]?.feed !== 'live') merged[id] = value;
+      }
+      return json({...merged,...extraQuotes});
     }
     if (path === '/api/history') {
       const item = instruments.find(entry => entry.id === url.searchParams.get('market'));

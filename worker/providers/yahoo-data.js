@@ -47,15 +47,23 @@ function aggregateCandles(rows, size) {
   return out;
 }
 
+// Last good row per symbol, so one failed batch never blanks its instruments.
+// Rows keep their own market time, so old ones are still marked stale.
+const lastSparkRows = new Map();
+
 async function yahooSpark(symbols) {
   // Yahoo rejects large symbol batches, so request in chunks and merge.
   const chunkSize = 20;
   const chunks = [];
   for (let index = 0; index < symbols.length; index += chunkSize) chunks.push(symbols.slice(index, index + chunkSize));
-  const responses = await Promise.all(chunks.map(chunk => yahooFetch(
+  const load = chunk => yahooFetch(
     'https://query1.finance.yahoo.com/v7/finance/spark?symbols=' + encodeURIComponent(chunk.join(',')) + '&range=1d&interval=15m'
-  ).then(data => data.spark?.result ?? []).catch(() => [])));
-  return responses.flat();
+  ).then(data => data.spark?.result ?? []);
+  const responses = await Promise.all(chunks.map(chunk => load(chunk).catch(() => load(chunk)).catch(() => [])));
+  for (const row of responses.flat()) {
+    if (row.response?.[0]?.meta?.regularMarketPrice > 0) lastSparkRows.set(row.symbol,row);
+  }
+  return symbols.map(symbol => lastSparkRows.get(symbol)).filter(Boolean);
 }
 
 async function yahooQuotes(items) {
