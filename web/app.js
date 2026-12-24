@@ -1023,7 +1023,7 @@ function openFunding(direction) {
   fundingDirection = direction;
   const deposit = direction === 'deposit';
   $('funding-title').textContent = deposit ? 'Deposit funds' : 'Withdraw funds';
-  $('funding-intro').textContent = (deposit ? 'Add cash to your account.' : 'Transfer cash out of your account.') + ' Demo account: no real money is moved.';
+  $('funding-intro').textContent = (deposit ? 'Add cash to your account.' : 'Transfer cash out of your account.') + ' account: no real money is moved.';
   const methods = $('funding-method');
   methods.replaceChildren(...Object.entries(fundingMethods[direction]).map(([value,label]) => new Option(label,value)));
   $('funding-amount').value = '';

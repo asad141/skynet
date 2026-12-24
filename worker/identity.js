@@ -2,7 +2,7 @@ async function authenticateUser(request, env) {
   if (typeof env.resolveIdentity === 'function') {
     const user = await env.resolveIdentity(request);
     if (!user || typeof user.id !== 'string' || !user.id.trim()) return null;
-    return {id:user.id, name:typeof user.name === 'string' && user.name.trim() ? user.name.trim().slice(0,100) : 'Demo account'};
+    return {id:user.id, name:typeof user.name === 'string' && user.name.trim() ? user.name.trim().slice(0,100) : 'account'};
   }
 
   // Enable only behind the managed Sites gateway that supplies these headers.
@@ -10,7 +10,7 @@ async function authenticateUser(request, env) {
   const id = request.headers.get('oai-authenticated-user-id');
   if (!id) return null;
   const email = request.headers.get('oai-authenticated-user-email');
-  return {id, name:email?.split('@')[0] || 'Demo account'};
+  return {id, name:email?.split('@')[0] || 'account'};
 }
 
 function authLink(value) {
