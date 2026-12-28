@@ -341,6 +341,49 @@ function renderOrder() {
   $('amount-label').textContent = side === 'buy' ? 'Amount to buy' : 'Estimated value to sell';
 }
 
+// Holdings wheel: one slice per position plus cash. A holding keeps its colour
+// while it is shown, even when prices change the order of the slices.
+const holdingSlots = 8;
+const holdingColors = new Map();
+function renderHoldings(rows,equity) {
+  const ranked = rows.toSorted((a,b) => (b.worth ?? 0) - (a.worth ?? 0));
+  const shown = ranked.length > holdingSlots ? ranked.slice(0,holdingSlots - 1) : ranked;
+  const rest = ranked.slice(shown.length);
+  const ids = new Set(shown.map(row => row.item.id));
+  for (const id of holdingColors.keys()) if (!ids.has(id)) holdingColors.delete(id);
+  for (const {item} of rows) {
+    if (!ids.has(item.id) || holdingColors.has(item.id)) continue;
+    const used = new Set(holdingColors.values());
+    let slot = 1;
+    while (used.has(slot)) slot++;
+    holdingColors.set(item.id,slot);
+  }
+  const parts = shown.map(({item,worth}) => ({label:item.id,name:item.name,worth,slot:holdingColors.get(item.id)}));
+  parts.push({label:'USD',name:'Cash',worth:account.cash,slot:'cash'});
+  parts.sort((a,b) => (b.worth ?? 0) - (a.worth ?? 0));
+  if (rest.length) parts.push({label:'Other',name:rest.length + ' holdings',worth:rest.some(row => row.worth == null) ? null : rest.reduce((sum,row) => sum + row.worth,0),slot:'other'});
+  const share = part => equity > 0 && part.worth != null ? part.worth / equity * 100 : null;
+  const percent = value => value == null ? '—' : value > 0 && value < .1 ? '<0.1%' : value.toFixed(1) + '%';
+  let start = 0;
+  let slices = '';
+  let labels = '';
+  for (const part of parts) {
+    const size = share(part);
+    if (!(size > 0)) continue;
+    const length = size > 99.9 ? 100 : Math.max(.25,size - .4);
+    slices += '<circle class="slice slot-' + part.slot + '" cx="60" cy="60" r="47" pathLength="100" transform="rotate(-90 60 60)" stroke-dasharray="' +
+      length.toFixed(2) + ' 100" stroke-dashoffset="' + (-start).toFixed(2) + '"><title>' + part.label + ' · ' + dollars(part.worth) + ' · ' + percent(size) + '</title></circle>';
+    if (size >= 7) {
+      const angle = (start + size / 2) / 100 * Math.PI * 2;
+      labels += '<text class="ink-' + part.slot + '" x="' + (60 + 47 * Math.sin(angle)).toFixed(1) + '" y="' + (60 - 47 * Math.cos(angle)).toFixed(1) + '">' + part.label + '</text>';
+    }
+    start += size;
+  }
+  updateMarkup($('wheel-slices'),slices + labels);
+  updateMarkup($('wheel-key'),parts.map(part => '<li><i class="slot-' + part.slot + '"></i><b>' + part.label + '</b><small>' + part.name + '</small><span>' +
+    (part.worth == null ? '—' : dollars(part.worth)) + '</span><em>' + percent(share(part)) + '</em></li>').join(''));
+}
+
 function renderPortfolio() {
   const entries = Object.entries(account.positions).filter(([,position]) => position.units > 0);
   const rows = entries.map(([id, position]) => {
@@ -364,11 +407,7 @@ function renderPortfolio() {
   figure('open-pnl',signedDollars(open),tone(open));
   figure('invested-share',share == null ? '—' : share.toFixed(1) + '%');
   for (const bar of all('[data-gauge]')) bar.style.width = Math.min(100,share ?? 0) + '%';
-  for (const wheel of all('[data-wheel]')) {
-    wheel.style.strokeDasharray = Math.min(100,share ?? 0) + ' 100';
-    wheel.style.opacity = share > 0 ? 1 : 0;
-  }
-  figure('position-value',worth == null ? '—' : dollars(worth));
+  renderHoldings(rows,equity);
   for (const target of all('[data-count="positions"]')) setText(target,String(entries.length));
   const content = rows.length ? table(['Instrument','>Quantity','>Avg. entry','>Price','>Market value','>Open P&L','>'],rows.map(({item,position,value,worth}) => {
     const profit = worth == null ? null : worth - position.cost;
