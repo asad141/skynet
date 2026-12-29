@@ -1,5 +1,5 @@
 import {
-  availableCash, availableUnits, canFill, canTrade, cancelOrder, freshAccount, fundingMethods,
+  availableCash, availableUnits, canFill, canTrade, cancelOrder, freshAccount, fundingMethods, realizedGains,
   moveFunds, orderTypes, placeOrder, settleOrders, startingCash,
 } from '/ledger.js';
 
@@ -384,6 +384,44 @@ function renderHoldings(rows,equity) {
     (part.worth == null ? '—' : dollars(part.worth)) + '</span><em>' + percent(share(part)) + '</em></li>').join(''));
 }
 
+// Asset cards: worth, cost basis and gains for each position.
+const collapsedAssets = new Set();
+let assetIds = [];
+function renderAssets(rows) {
+  const query = $('asset-filter').value.trim().toLowerCase();
+  const gains = realizedGains(account);
+  const visible = rows.toSorted((a,b) => (b.worth ?? 0) - (a.worth ?? 0)).filter(({item}) => (item.id + ' ' + item.symbol + ' ' + item.name).toLowerCase().includes(query));
+  assetIds = visible.map(row => row.item.id);
+  $('asset-tools').hidden = !rows.length;
+  const toggle = $('asset-toggle');
+  toggle.disabled = !visible.length;
+  setText(toggle,visible.length && assetIds.every(id => collapsedAssets.has(id)) ? 'Expand all' : 'Collapse all');
+  const cell = (label,value,style='') => '<div><dt>' + label + '</dt><dd class="' + style + '">' + value + '</dd></div>';
+  updateMarkup($('portfolio-detail'),!rows.length ? emptyState('No assets yet','Your holdings appear here after your first trade.') :
+    !visible.length ? emptyState('No matching assets','Try another name or symbol.') : visible.map(({item,position,value,worth}) => {
+      const open = !collapsedAssets.has(item.id);
+      const unrealized = worth == null ? null : worth - position.cost;
+      const realized = gains[item.id] ?? 0;
+      const total = unrealized == null ? null : unrealized + realized;
+      return '<article class="asset"><div class="asset-head"><button type="button" class="asset-pick" data-asset="' + item.id + '" aria-expanded="' + open + '">' +
+        '<i class="slot-' + (holdingColors.get(item.id) ?? 'other') + '">' + item.icon + '</i><b>' + item.id + '</b><span>' + qty.format(position.units) + ' owned</span>' +
+        '<strong>' + (open ? '' : worth == null ? '—' : dollars(worth)) + '</strong><svg class="icon"><use href="#i-chevron"/></svg></button></div>' +
+        (open ? '<dl>' + cell('Asset worth',worth == null ? '—' : dollars(worth)) + cell('Unit cost basis',numberPrice(item,position.cost / 100 / position.units)) + cell('Total cost basis',dollars(position.cost)) +
+          cell('Unrealized gain',signedDollars(unrealized),tone(unrealized)) + cell('Realized gain',signedDollars(realized),tone(realized)) + cell('Total gain',signedDollars(total),tone(total)) + '</dl>' +
+          '<div class="asset-foot"><span>Price ' + quoteLabel(item,value) + '</span><button type="button" class="table-action" data-market="' + item.id + '">Trade</button>' + (canTrade(value)
+          ? '<button type="button" class="table-action" data-close="' + item.id + '" aria-label="Close ' + item.symbol + ' position">Close</button>' : '<span class="status-text">No quote</span>') + '</div>' : '') + '</article>';
+    }).join(''));
+}
+function toggleAsset(id) {
+  if (!collapsedAssets.delete(id)) collapsedAssets.add(id);
+  renderPortfolio();
+}
+function toggleAllAssets() {
+  const expand = assetIds.every(id => collapsedAssets.has(id));
+  for (const id of assetIds) expand ? collapsedAssets.delete(id) : collapsedAssets.add(id);
+  renderPortfolio();
+}
+
 function renderPortfolio() {
   const entries = Object.entries(account.positions).filter(([,position]) => position.units > 0);
   const rows = entries.map(([id, position]) => {
@@ -405,6 +443,9 @@ function renderPortfolio() {
   figure('reserved',dollars(account.cash - availableCash(account)));
   figure('pnl',signedDollars(difference),tone(difference));
   figure('open-pnl',signedDollars(open),tone(open));
+  // Total gain less the open part is what has been realized, over every trade.
+  const realized = valued ? difference - open : null;
+  figure('realized-pnl',signedDollars(realized),tone(realized));
   figure('invested-share',share == null ? '—' : share.toFixed(1) + '%');
   for (const bar of all('[data-gauge]')) bar.style.width = Math.min(100,share ?? 0) + '%';
   renderHoldings(rows,equity);
@@ -417,7 +458,7 @@ function renderPortfolio() {
     return [symbolLink(item),qty.format(position.units),numberPrice(item,position.cost / 100 / position.units),quoteLabel(item,value),
       worth == null ? '—' : dollars(worth),'<span class="' + tone(profit) + '">' + signedDollars(profit) + '</span>',close];
   })) : emptyState('No open positions','Your positions appear here after your first trade.');
-  updateMarkup($('portfolio-detail'),content);
+  renderAssets(rows);
   if (dockView === 'positions') updateMarkup($('dock-detail'),content);
   renderHistory();
 }
@@ -1331,6 +1372,12 @@ function wire() {
   window.addEventListener('popstate',() => showView(location.hash.slice(1),{push:false}));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change',() => applyTheme(themePreference()));
   $('markets-search').addEventListener('input',renderMarkets);
+  $('asset-filter').addEventListener('input',renderPortfolio);
+  $('asset-toggle').addEventListener('click',toggleAllAssets);
+  $('portfolio-detail').addEventListener('click',event => {
+    const button = event.target.closest('[data-asset]');
+    if (button) toggleAsset(button.dataset.asset);
+  });
   all('[data-auth-view]').forEach(button => button.addEventListener('click',() => toView(button.dataset.authView)));
   all('.reveal').forEach(button => button.addEventListener('click',() => toggleReveal(button)));
   $('auth-form').addEventListener('submit',submitAuth);

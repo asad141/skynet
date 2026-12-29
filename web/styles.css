@@ -325,6 +325,33 @@ tbody tr:hover td { background: var(--hover); }
 .card-pad { padding: 14px 16px; }
 .card-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .card-note { padding: 9px 14px; color: var(--tx-3); font-size: 12px; }
+.worth-card { display: grid; gap: 18px; padding: 20px; }
+.worth-total { display: grid; gap: 4px; }
+.worth-total span, .worth-gains dt { color: var(--tx-3); font-size: 12.5px; }
+.worth-total strong { font: 600 36px/1.1 var(--f-num); font-variant-numeric: tabular-nums; }
+.worth-gains { display: grid; grid-template-columns: repeat(3,auto); justify-content: space-between; gap: 12px; }
+.worth-gains div { display: grid; gap: 3px; }
+.worth-gains div:nth-child(2) { text-align: center; }
+.worth-gains div:last-child { text-align: right; }
+.worth-gains dd { font: 600 20px/1.2 var(--f-num); font-variant-numeric: tabular-nums; }
+.asset-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.asset-tools .search { flex: 0 1 280px; }
+.asset + .asset { border-top: 1px solid var(--line); }
+.asset-pick { display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 16px; border: 0; background: transparent; text-align: left; }
+.asset-pick:hover { background: var(--hover); }
+.asset-pick i { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border: 2px solid var(--slot); border-radius: 50%; font: 600 12px/1 var(--f-ui); }
+.asset-pick b { font-size: 15px; font-weight: 600; }
+.asset-pick span { min-width: 0; overflow: hidden; color: var(--tx-3); text-overflow: ellipsis; white-space: nowrap; }
+.asset-pick strong { margin-left: auto; font: 600 16px/1 var(--f-num); font-variant-numeric: tabular-nums; }
+.asset-pick .icon { color: var(--tx-3); transition: transform .15s ease; }
+.asset-pick[aria-expanded="false"] .icon { transform: rotate(180deg); }
+.asset dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px 12px; padding: 2px 16px 14px; }
+.asset dl div { display: grid; gap: 3px; min-width: 0; }
+.asset dt { color: var(--tx-3); font-size: 12px; }
+.asset dd { font: 600 18px/1.2 var(--f-num); font-variant-numeric: tabular-nums; }
+.asset-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 16px 14px; }
+.asset-foot span:first-child { margin-right: auto; color: var(--tx-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.asset-foot [data-market]:hover { border-color: var(--line-3); background: var(--hover); color: var(--tx); }
 .stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 1px; border: 1px solid var(--line); border-radius: 14px; background: var(--line); overflow: hidden; }
 .stats div { display: grid; gap: 4px; padding: 14px 16px; background: var(--panel); }
 .stats span { color: var(--tx-3); font-size: 11.5px; }
@@ -447,6 +474,9 @@ html.booting body.gated .auth-gate { display: none; }
   .page-tools .btn { flex: 1; }
   .stats { grid-template-columns: 1fr 1fr; }
   .stats strong { font-size: 18px; }
+  .worth-total strong { font-size: 31px; }
+  .worth-gains dd { font-size: 17px; }
+  .asset dd { font-size: 16px; }
   .input, .money input { font-size: 16px; }
 }
 @media (hover: none) { .wl-row .star { opacity: 1; } }

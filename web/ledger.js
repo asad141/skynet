@@ -46,6 +46,15 @@ export function moveFunds(account,{direction,amount,method},time=Date.now()) {
   return movement;
 }
 
+// Realized gain per instrument. It is kept apart from the trade list, which is
+// capped; accounts saved before it existed are rebuilt from their trades.
+export function realizedGains(account) {
+  if (account.realized) return account.realized;
+  const gains = {};
+  for (const trade of account.trades) if (trade.realized != null) gains[trade.id] = (gains[trade.id] ?? 0) + trade.realized;
+  return gains;
+}
+
 function meetsPrice(order, price) {
   if (order.type === 'market') return true;
   const atOrBelow = order.type === 'limit' ? order.side === 'buy' : order.side === 'sell';
@@ -57,6 +66,7 @@ function fillOrder(account,order,price,time) {
   const isBuy = order.side === 'buy';
   const units = isBuy ? order.budget / 100 / price : order.units;
   const amount = isBuy ? order.budget : Math.round(units * price * 100);
+  account.realized = realizedGains(account);
   let realized = null;
   let closed = false;
   if (isBuy) {
@@ -71,6 +81,7 @@ function fillOrder(account,order,price,time) {
     else account.positions[order.id] = {units:remaining,cost:current.cost - soldCost};
     account.cash += amount;
     realized = amount - soldCost;
+    account.realized[order.id] = (account.realized[order.id] ?? 0) + realized;
   }
   Object.assign(order,{status:'Filled',fillPrice:price,fillTime:time,units,amount});
   account.trades.unshift({id:order.id,reference:order.reference,side:order.side,units,price,value:amount,time,realized,closed});
